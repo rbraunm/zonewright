@@ -1796,7 +1796,7 @@ class Ledger:
     change = self.find(identifier)
     notes = []
     if change.kind == "lab":
-      raise LedgerError(f"{change.identifier} is a lab change: its steps run through facet or the sonicwall MCP, and its record "
+      raise LedgerError(f"{change.identifier} is a lab change: its steps run through facet, and its record "
         "is its change.yaml")
     if change.kind == "db":
       self.applyStatements(change)
@@ -1887,7 +1887,7 @@ class Ledger:
     elif change.kind == "files":
       finished = self.applyFiles(change, intent)
     else:
-      raise LedgerError(f"{change.identifier} is a lab change: its steps run through facet or the sonicwall MCP")
+      raise LedgerError(f"{change.identifier} is a lab change: its steps run through facet")
     (change.folder / "intent.json").unlink()
     self.updatePlan(change)
     self.record([change.folder, self.planPath, self.tableChecksumsPath], f"Apply {change.identifier}: {change.fields['title']}")
@@ -2008,7 +2008,7 @@ class Ledger:
     elif change.kind == "files":
       finished = self.revertFiles(change, intent)
     else:
-      raise LedgerError(f"{change.identifier} is a lab change: its undo runs through facet or the sonicwall MCP")
+      raise LedgerError(f"{change.identifier} is a lab change: its undo runs through facet")
     (change.folder / "applied.json").unlink(missing_ok=True)
     (change.folder / "intent.json").unlink()
     self.updatePlan(change)

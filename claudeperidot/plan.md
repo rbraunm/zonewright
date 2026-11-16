@@ -14,7 +14,7 @@ claudeperidot is Claude's own EQEmu server: a faithful copy of Peridot on a LAN-
 
 ## Steps
 
-Each step is ticked when it is done. A step that names ledger changes in brackets is ticked and unticked by `ledger.py apply` and `revert`, from the changes' checks; Claude ticks the others by hand and keeps In progress and Next on the first two unticked steps. Lab changes (made through facet or the sonicwall MCP) are named in a step's text, since the ledger cannot check them.
+Each step is ticked when it is done. A step that names ledger changes in brackets is ticked and unticked by `ledger.py apply` and `revert`, from the changes' checks; Claude ticks the others by hand and keeps In progress and Next on the first two unticked steps. Lab changes (made through facet) are named in a step's text, since the ledger cannot check them.
 
 - [x] 0. Owner: answer the 15 questions (2026-10-05), reconnect facet, allow the read-only Peridot reads
 - [x] 1. Read Peridot read-only (2026-10-11); the facts are in Baseline below. On the owner's word, the six empty stray files in its akk-stack root and the [safe] section of /root/.gitconfig are gone (lab changes 0006 and 0007), and its running commit is kept as a local bundle [0008]
