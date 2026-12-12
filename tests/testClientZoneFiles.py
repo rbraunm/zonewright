@@ -414,3 +414,70 @@ def testImportedEmitterListsNameTheLinesTheClientMakesNoEmitterFor(stageBlenderS
     {"reason": f"definition -7: {negative}", "count": 1, "emitters": ["brazier35"]},
     {"reason": "lifespan 0: the client makes an emitter only for a lifespan above 0", "count": 5, "emitters": ["brazier37", "brazier34", "brazier33", "brazier31", "brazier17"]},
   ]
+
+
+def withoutDirectory(archiveBytes):
+  """A PFS archive's bytes with its filename directory's entry taken out of the entry table, as the Live client's kob_chr.s3d is."""
+  directoryOffset = struct.unpack_from("<I", archiveBytes, 0)[0]
+  count = struct.unpack_from("<I", archiveBytes, directoryOffset)[0]
+  table = [archiveBytes[directoryOffset + 4 + 12 * index:directoryOffset + 16 + 12 * index] for index in range(count)]
+  kept = [entry for entry in table if struct.unpack_from("<I", entry, 0)[0] != eqArchive.directoryCRC]
+  assert len(kept) == count - 1
+  return archiveBytes[:directoryOffset] + struct.pack("<I", len(kept)) + b"".join(kept) + archiveBytes[directoryOffset + 4 + 12 * count:]
+
+
+@pytest.mark.clientData("clientFiles")
+def testAnArchiveWithNoFilenameDirectoryIsReadByTheNamesTheClientAsksFor():
+  path = Path(everquestClient) / "kob_chr.s3d"
+  whole = eqArchive.EQArchive(path)
+  bare = eqArchive.EQArchive(path, withoutDirectory(path.read_bytes()))
+  # its world file and every bitmap the world file names; the directory also lists a palette the world file does not name
+  assert bare.names() == [name for name in whole.names() if name != "palette.bmp"]
+  assert "kob_chr.wld" in bare.names() and len(bare.names()) == 76
+  assert all(bare.read(name) == whole.read(name) for name in bare.names())
+  # a name asked for is found by its key, as the client finds it; one no entry is filed under is not there
+  assert "palette.bmp" in bare.entries and bare.read("PALETTE.BMP") == whole.read("palette.bmp")
+  assert "kobhe0299.dds" not in bare.entries
+  with pytest.raises(KeyError):
+    bare.read("kobhe0299.dds")
+  # under another name its world file is not found, and there is nothing to find its names by
+  with pytest.raises(ValueError, match="no filename directory, and no entry under the key of kobold_chr.wld"):
+    eqArchive.EQArchive(Path(everquestClient) / "kobold_chr.s3d", withoutDirectory(path.read_bytes()))
+
+
+@pytest.mark.clientData("clientFiles")
+def testTerrainDataOfVersion22IsVersion21WithANumberAfterEachPlacement():
+  # the RoF2 client has no version 22 terrain: Barren Coast's version 21 data is made into version 22 by the one change
+  # the Live client's version 22 zones show, a number after each placement
+  archive = eqArchive.EQArchive(Path(everquestClient) / "barren.eqg")
+  zonName = next(name for name in archive.names() if name.endswith(".zon"))
+  zonText = archive.read(zonName).decode("latin1")
+  datBytes = archive.read(eqgTerrain.dataFileName(zonText, zonName))
+  assert struct.unpack_from("<I", datBytes, 0)[0] == 21
+  placementEnds = []
+  readPlacement = eqgTerrain.readPlacement
+
+  def recording(reader, version, tileSize, listingTile):
+    placement = readPlacement(reader, version, tileSize, listingTile)
+    placementEnds.append(reader.position)
+    return placement
+  eqgTerrain.readPlacement = recording
+  try:
+    older = eqgTerrain.parseTerrain(zonText, datBytes, zonName)
+  finally:
+    eqgTerrain.readPlacement = readPlacement
+  assert len(placementEnds) == len(older["placements"]) > 1000
+  pieces, start = [struct.pack("<I", 22)], 4
+  for number, end in enumerate(placementEnds, 1):
+    pieces += [datBytes[start:end], struct.pack("<I", number)]
+    start = end
+  newer = eqgTerrain.parseTerrain(zonText, b"".join(pieces) + datBytes[start:], zonName)
+  assert newer["dataVersion"] == 22
+  assert newer["placements"] == older["placements"] and newer["groups"] == older["groups"]
+  assert len(newer["tiles"]) == len(older["tiles"]) and all(numpy.array_equal(new["heights"], old["heights"]) and new["level"] == old["level"]
+    for new, old in zip(newer["tiles"], older["tiles"]))
+  # a version past the ones known is still refused, and version 22 data missing its numbers does not read to its end
+  with pytest.raises(ValueError, match="terrain data version 23 is not supported"):
+    eqgTerrain.parseTerrain(zonText, struct.pack("<I", 23) + datBytes[4:], zonName)
+  with pytest.raises((ValueError, struct.error, UnicodeDecodeError)):
+    eqgTerrain.parseTerrain(zonText, struct.pack("<I", 22) + datBytes[4:], zonName)

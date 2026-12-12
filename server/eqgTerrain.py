@@ -9,7 +9,7 @@ import numpy
 tileCoordinateOrigin = 100000
 noWaterLevel = -1000.0
 supportedTerrainVersions = ("4", None)
-supportedDataVersions = (20, 21)
+supportedDataVersions = (20, 21, 22)
 # Quad flag bit choosing the diagonal: clear splits the quad from its (0, 0) corner to (1, 1), set from (1, 0) to (0, 1)
 # (the client's height query, 0x100f2fc0).
 quadDiagonalFlag = 0x80
@@ -76,13 +76,18 @@ def tileOrigin(longitude, latitude, tileSize):
 
 def readPlacement(reader, version, tileSize, listingTile):
   """An object a tile places: its model, the ecosystem that placed it (empty for one placed by hand), its position from the origin of
-  the tile its own coordinates name, the tile whose record lists it, and its offset, z above the ground."""
+  the tile its own coordinates name, the tile whose record lists it, and its offset, z above the ground. From data version 22
+  (seven of the Live client's zones on 2026-12-12, Frontier Mountains among them; none of the RoF2 client's) a placement ends in
+  a number of its own, nearly every one different within a zone (frontiermountains.dat: 18,848 different among 18,850), which
+  nothing here draws from; with it each of the seven reads to its last byte."""
   modelName = reader.string().lower()
   ecosystem = reader.string().lower() if version > 5 else ""
   longitude, latitude = reader.read("ii")
   x, y, z, rotationX, rotationY, rotationZ, scaleX, scaleY, scaleZ = reader.read("9f")
   if version > 15:
     reader.read("B")
+  if version > 21:
+    reader.read("I")
   originX, originY = tileOrigin(longitude, latitude, tileSize)
   return {
     "model": modelName + ".mod", "ecosystem": ecosystem, "position": (originX + x, originY + y, z), "listingTile": listingTile, "offset": (x, y, z),
