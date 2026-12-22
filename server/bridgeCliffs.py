@@ -448,6 +448,11 @@ def buildFace(definition, ground):
   taper = taper * taper * (3 - 2 * taper)
   # A column comes down whole, so the end of a cliff is steps of rock.
   columnTaper = numpy.array([taper[columnOf == column].mean() for column in range(columnCount)])
+  # The land behind, column by column and eased over the next ones: a gap in a narrow rim lowers no column alone, which would leave its
+  # neighbours standing as fins.
+  behind = numpy.array([backing.rimHeight(index) for index in range(len(marks))])
+  columnRim = numpy.array([numpy.median(behind[columnOf == column]) for column in range(columnCount)])
+  columnRim = numpy.array([numpy.median(columnRim[max(0, column - 2):column + 3]) for column in range(columnCount)])
   opened = clear <= 0
   if loop and opened.any():
     raise ValueError(f"A graded way or a cave runs into the butte near {[round(float(value)) for value in plan[int(opened.argmax())]]}; draw it clear of them")
@@ -457,8 +462,7 @@ def buildFace(definition, ground):
   for index, mark in enumerate(marks):
     column = columnOf[index]
     setBacks = [backing.setBack(index, low) for low in beds[:-1]]
-    highest = min(columnTop[column], backing.rimHeight(index) + overRim)
-    highest = bottom + (highest - bottom) * columnTaper[column]
+    highest = bottom + (min(columnTop[column], columnRim[column] + overRim) - bottom) * columnTaper[column]
     for row, (bed, height, proud) in enumerate(rows):
       z = height + bedShift[column] * (beds[bed + 1] - beds[bed]) * (0 if row == 0 or bed == len(beds) - 2 else 1)
       share = numpy.clip((z - bottom) / span, 0, 1)
