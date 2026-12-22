@@ -11,6 +11,7 @@ import bridgeArrangement
 import bridgeAuthoring
 import bridgeBoundaries
 import bridgeCaves
+import bridgeCliffs
 import bridgeDressing
 import bridgeEntries
 import bridgeEnvironment
@@ -21,16 +22,19 @@ import bridgeKits
 import bridgeLane
 import bridgeModelViews
 import bridgePasses
+import bridgePlanting
 import bridgePrefabs
 import bridgeReview
 import bridgeReviewGuides
 import bridgeModels
 import bridgeObjects
+import bridgeShade
 import bridgeShaping
 import bridgeSketch
 import bridgeSpans  # registers its kinds with bridgeStructures
 import bridgeStructures
 import bridgeSplit
+import bridgeSweep
 import bridgeSwim
 import bridgeSurfacing
 import bridgeViews
@@ -379,6 +383,10 @@ def renderPasses(view, outputFolder, passNames, sky, frame=None, carriedLight=No
   return bridgeViews.renderPasses(bpy.context.scene, previewZone(sky), view, outputFolder, passNames, frame, carriedLight, exportedOnly, keptNames)
 
 
+def renderViews(views, outputPaths, sky, emitters, facts=True, size=None):
+  return bridgeSweep.renderViews(views, outputPaths, previewZone(sky), sky, emitters, facts, size)
+
+
 commands = {
   "runPython": (runPython, False),
   "newFile": (newFile, False),
@@ -389,11 +397,14 @@ commands = {
   "setZoneProperties": (setZoneProperties, True),
   "getZoneProperties": (getZoneProperties, False),
   "renderView": (renderView, False),
+  "renderViews": (renderViews, False),
+  "chooseEyes": (bridgeSweep.chooseEyes, False),
+  "standEyes": (bridgeSweep.standEyes, False),
   "viewPose": (viewPose, False),
   "pick": (pick, False),
   "renderPasses": (renderPasses, False),
   "renderModelThumbnails": (bridgeViews.renderModelThumbnails, False),
-} | bridgeObjects.commands | bridgeSplit.commands | bridgeShaping.commands | bridgeSurfacing.commands | bridgeDressing.commands | bridgeModels.commands | bridgeExportChecks.commands | bridgePasses.commands | bridgeEnvironment.commands | bridgeReview.commands | bridgeReviewGuides.commands | bridgeAuthoring.commands | bridgeWater.commands | bridgeHousing.commands | bridgeGrading.commands | bridgeSketch.commands | bridgeSwim.commands | bridgeArrangement.commands | bridgeBoundaries.commands | bridgeCaves.commands | bridgeKits.commands | bridgeStructures.commands | bridgePrefabs.commands | bridgeEntries.commands | bridgeLane.commands | bridgeModelViews.commands
+} | bridgeObjects.commands | bridgeSplit.commands | bridgeShaping.commands | bridgeSurfacing.commands | bridgeDressing.commands | bridgeModels.commands | bridgeExportChecks.commands | bridgePasses.commands | bridgeEnvironment.commands | bridgeReview.commands | bridgeReviewGuides.commands | bridgeAuthoring.commands | bridgeWater.commands | bridgeHousing.commands | bridgeGrading.commands | bridgeSketch.commands | bridgeSwim.commands | bridgeArrangement.commands | bridgeBoundaries.commands | bridgeCaves.commands | bridgeKits.commands | bridgeStructures.commands | bridgePrefabs.commands | bridgeEntries.commands | bridgeLane.commands | bridgeModelViews.commands | bridgeCliffs.commands | bridgePlanting.commands | bridgeShade.commands
 
 
 def dispatch(command, arguments):

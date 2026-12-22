@@ -14,6 +14,8 @@ import clientPointLights
 previewCopySuffix = "PointLit"
 # A preview's copy of a terrain (bridgeCaveLight draws a terrain holding daylit caves from one) is lit as the terrain is.
 previewTerrainProperty = "zonewrightPreviewTerrain"
+# A lit copy keeps the name of the mesh it draws, so a view's rays tell which model they met.
+previewModelProperty = "zonewrightPreviewModel"
 
 
 def sceneLights(scene, leftOut):
@@ -153,10 +155,11 @@ def unitLight(unit, lights):
   return results
 
 
-def litCopy(preview, part, light, label):
-  """A temporary object drawing a part as placed, its corners carrying light (or none), with its original's properties."""
+def litCopy(depsgraph, part, light, label):
+  """A temporary object drawing a part as placed, its corners carrying light (or none), with its original's properties; not yet in the
+  preview: an object added to it makes the next copy evaluate the whole scene again."""
   member = part["member"]
-  mesh = bpy.data.meshes.new_from_object(member.evaluated_get(preview.depsgraph()), preserve_all_data_layers=True, depsgraph=preview.depsgraph())
+  mesh = bpy.data.meshes.new_from_object(member.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
   mesh.name = f"{label}{previewCopySuffix}"
   if light is not None:
     attribute = mesh.color_attributes.new(bridgeClientLight.pointLightAttribute, "FLOAT_COLOR", "CORNER")
@@ -167,7 +170,8 @@ def litCopy(preview, part, light, label):
   copy.matrix_world = part["matrix"]
   for key in member.keys():
     copy[key] = member[key]
-  return preview.addObject(copy)
+  copy[previewModelProperty] = member.data.name
+  return copy
 
 
 def applyPointLights(preview, sourceScene, carriedLights):
@@ -180,7 +184,7 @@ def applyPointLights(preview, sourceScene, carriedLights):
   terrainNames = {member.name for member in terrainCollection.all_objects} if terrainCollection is not None else set()
   depsgraph = preview.depsgraph()
   units = collectUnits(preview, depsgraph, terrainNames, reachedOwners(preview, depsgraph, lights))
-  litObjects, notLit = 0, []
+  copies, replaced, notLit = [], [], []
   for unit in units:
     lightPerPart = unitLight(unit, lights)
     if lightPerPart is None:
@@ -189,7 +193,13 @@ def applyPointLights(preview, sourceScene, carriedLights):
       notLit.append({"object": unit.owner.name, "reason": "a client zone imported before point lights were drawn; import it again"})
       continue
     for index, (part, light) in enumerate(zip(unit.parts, lightPerPart)):
-      litCopy(preview, part, light, f"{unit.owner.name}{index}")
-    preview.scene.collection.objects.unlink(unit.owner)
-    litObjects += 1
-  return {"lights": len(lights), "litObjects": litObjects, "notLit": notLit}
+      copy = litCopy(depsgraph, part, light, f"{unit.owner.name}{index}")
+      if unit.kind == "region":
+        copy[previewTerrainProperty] = True
+      copies.append(copy)
+    replaced.append(unit.owner)
+  for copy in copies:
+    preview.addObject(copy)
+  for owner in replaced:
+    preview.scene.collection.objects.unlink(owner)
+  return {"lights": len(lights), "litObjects": len(replaced), "notLit": notLit}

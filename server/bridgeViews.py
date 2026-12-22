@@ -179,6 +179,10 @@ class PreviewScene:
     colors = skyDrawing.skyColors(skyDrawing.equirectangularDirections(width, skyImageHeight), self.sky, self.camera.location.z, textures)
     pixels = numpy.ones((colors.shape[0], 4), dtype=numpy.float32)
     pixels[:, :3] = colors
+    if self.skyImage is not None:
+      self.skyImage.pixels.foreach_set(pixels.ravel())
+      self.skyImage.update()
+      return
     self.skyImage = bpy.data.images.new(previewName + "Sky", width, skyImageHeight, alpha=False, float_buffer=True)
     self.skyImage.colorspace_settings.name = "Non-Color"
     self.skyImage.pixels.foreach_set(pixels.ravel())
@@ -349,21 +353,22 @@ class PreviewScene:
     self.createdMaterials.append(material)
     return material
 
-  def remove(self):
-    for material in self.createdMaterials:
-      bpy.data.materials.remove(material)
-    for image in self.loadedImages:
+  def mark(self):
+    """What the preview holds now, for dropSince to go back to: what one view of several adds is dropped before the next."""
+    return len(self.createdObjects), len(self.createdMaterials), len(self.loadedImages)
+
+  def dropSince(self, mark):
+    objects, materials, images = self.createdObjects[mark[0]:], self.createdMaterials[mark[1]:], self.loadedImages[mark[2]:]
+    del self.createdObjects[mark[0]:], self.createdMaterials[mark[1]:], self.loadedImages[mark[2]:]
+    data = {createdObject.data for createdObject in objects if createdObject.data is not None}
+    # Removed together: one at a time, each removal walks the whole file for users of what goes.
+    bpy.data.batch_remove([*materials, *objects, *data])
+    for image in images:
       if image.users == 0:
         bpy.data.images.remove(image)
-    for createdObject in self.createdObjects:
-      data = createdObject.data
-      bpy.data.objects.remove(createdObject)
-      if isinstance(data, bpy.types.Camera):
-        bpy.data.cameras.remove(data)
-      elif isinstance(data, bpy.types.Light):
-        bpy.data.lights.remove(data)
-      elif isinstance(data, bpy.types.Mesh):
-        bpy.data.meshes.remove(data)
+
+  def remove(self):
+    self.dropSince((0, 0, 0))
     override = self.scene.view_layers[0].material_override
     bpy.data.worlds.remove(self.scene.world)
     if self.skyImage is not None:

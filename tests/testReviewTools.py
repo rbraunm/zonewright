@@ -9,7 +9,7 @@ from PIL import Image
 from claudelinkShots import capturedAt, writeShot, zoneDump
 from conftest import writePNG, walkOf
 from testModelsAndDressing import freshScene
-from testReviewViews import crateScene, environment
+from testReviewViews import changeBetween, crateScene, environment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
 import eqCalibration
@@ -199,7 +199,6 @@ def testReviewRoutesWalkByNameAndRenderAsAStripOfEyeLevelFrames(stageBlenderServ
     both = await session.expectError("walkRoute", {"route": "offLedge", "path": offLedge})
     strip = await session.expectImage("renderRouteStrip", {"route": "offLedge", "spacing": 50}, mimeType="image/jpeg")
     firstView = await session.expectImage("renderView", {"view": strip[1]["frames"][0]["view"]})
-    withFigure = await session.expectImage("compareRenders", {"before": strip[1]["frames"][0]["outputPath"], "after": firstView[1]["outputPath"]}, mimeType="image/jpeg")
     tooMany = await session.expectError("renderRouteStrip", {"route": "offLedge", "spacing": 5})
     keptOnNone = await session.expectError("saveReviewCamera", {"name": "dusk", "view": {"standAt": [0, 0], "headingDegrees": 90, "pitchDegrees": 0}, "note": "by dusk", "sky": nightSky})
     await session.expectSuccess("saveReviewCamera", {"name": "dusk", "view": {"standAt": [0, 0], "headingDegrees": 90, "pitchDegrees": 0}, "note": "by dusk"})
@@ -209,14 +208,12 @@ def testReviewRoutesWalkByNameAndRenderAsAStripOfEyeLevelFrames(stageBlenderServ
     nightFrame = nightStrip[1]["frames"][0]
     nightView = await session.expectImage("renderView", {"view": nightFrame["view"], "sky": nightSky})
     dayView = await session.expectImage("renderView", {"view": nightFrame["view"]})
-    nightFigure = await session.expectImage("compareRenders", {"before": nightFrame["outputPath"], "after": nightView[1]["outputPath"]}, mimeType="image/jpeg")
-    nightAgainstDay = await session.expectImage("compareRenders", {"before": nightFrame["outputPath"], "after": dayView[1]["outputPath"]}, mimeType="image/jpeg")
     exported = await session.expectSuccess("checkExport", {"path": str(tmp_path / "routes.eqg"), "purpose": "test"})
     deleted = await session.expectSuccess("deleteReviewRoutes", {"names": ["offLedge"]})
     gone = await session.expectError("walkRoute", {"route": "offLedge"})
-    return saved, byName, byPath, both, strip, firstView, withFigure, tooMany, keptOnNone, noSkyListed, nightStrip, nightFigure, nightAgainstDay, exported, deleted, gone
+    return saved, byName, byPath, both, strip, firstView, tooMany, keptOnNone, noSkyListed, nightStrip, nightView, dayView, exported, deleted, gone
 
-  saved, byName, byPath, both, strip, firstView, withFigure, tooMany, keptOnNone, noSkyListed, nightStrip, nightFigure, nightAgainstDay, exported, deleted, gone = stageBlenderServer.session(steps)
+  saved, byName, byPath, both, strip, firstView, tooMany, keptOnNone, noSkyListed, nightStrip, nightView, dayView, exported, deleted, gone = stageBlenderServer.session(steps)
   assert saved == {"name": "offLedge", "path": [[float(value) for value in point] for point in offLedge], "length": 220.0}
   # Walked by name, the route is walked exactly as its points are: off the ledge's sheer side, 70 down, is a drop.
   assert byName == byPath and [problem["kind"] for problem in walkOf(byName)["problems"]] == ["drop"]
@@ -239,8 +236,8 @@ def testReviewRoutesWalkByNameAndRenderAsAStripOfEyeLevelFrames(stageBlenderServ
   assert Image.open(io.BytesIO(image)).size == (gap + 4 * (cellWidth + gap), gap + 2 * (cellHeight + viewSheets.labelHeight + gap))
   # A frame is the eye-level view of its standAt, heading, and pitch without the scale figure: the same view rendered by renderView
   # differs only where she stands, 15 ahead and a step aside: a figure-shaped box beside the middle of the picture.
-  left, top, right, bottom = withFigure[1]["changedBounds"]
-  assert 0 < withFigure[1]["changedShare"] < 0.04 and 320 < left < right < 640 and right - left < 120 and 40 < top < bottom < 460, withFigure[1]
+  changedShare, (left, top, right, bottom) = changeBetween(frames[0]["outputPath"], firstView[1]["outputPath"])
+  assert 0 < changedShare < 0.04 and 320 < left < right < 640 and right - left < 120 and 40 < top < bottom < 460, (changedShare, left, top, right, bottom)
   assert "more than 16 on a sheet" in tooMany and "spacing of at least" in tooMany
   # A zone drawing no sky keeps no hour on a camera. With a sky, a strip walked at 21:00 renders its frames by moonlight under a
   # heading with the hour, its frames labeled by distance as before: the sheet is the one its frames lay out again with that heading,
@@ -254,9 +251,9 @@ def testReviewRoutesWalkByNameAndRenderAsAStripOfEyeLevelFrames(stageBlenderServ
   assert Image.open(io.BytesIO(nightStrip[0])).size == (gap + 3 * (cellWidth + gap), viewSheets.labelHeight + gap + cellHeight + viewSheets.labelHeight + gap)
   viewSheets.writeGrid([(viewSheets.openRender(frame["outputPath"]), f"{frame['distance']:g} of 80") for frame in nightFrames], 3, tmp_path / "headed.jpg", heading="at 21:00")
   assert (tmp_path / "headed.jpg").read_bytes() == nightStrip[0]
-  left, top, right, bottom = nightFigure[1]["changedBounds"]
-  assert 0 < nightFigure[1]["changedShare"] < 0.04 and 320 < left < right < 640 and right - left < 120 and 40 < top < bottom < 460, nightFigure[1]
-  assert nightAgainstDay[1]["changedShare"] > 0.5
+  changedShare, (left, top, right, bottom) = changeBetween(nightFrames[0]["outputPath"], nightView[1]["outputPath"])
+  assert 0 < changedShare < 0.04 and 320 < left < right < 640 and right - left < 120 and 40 < top < bottom < 460, (changedShare, left, top, right, bottom)
+  assert changeBetween(nightFrames[0]["outputPath"], dayView[1]["outputPath"])[0] > 0.5
   assert excludedFor(exported, "a guide") == ["offLedge"]
   assert deleted == {"deleted": ["offLedge"], "remaining": []} and "No review route named 'offLedge'" in gone
 

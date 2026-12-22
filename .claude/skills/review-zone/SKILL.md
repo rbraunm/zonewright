@@ -7,6 +7,8 @@ description: Review a zone pass in pictures against the zone checklist (one nois
 
 A review judges what a player would see. Render it, look at every picture, name what reads wrong and where, fix it, and look again. The checklist below is what to look for; the zone-critic agent applies it to the renders without seeing the code, the tools, or your reasoning, so it judges the pictures as they are.
 
+The review is for a zone that stands about level across its regions (`sweepZone`), before a hand-off or before the owner sees it. Inside the authoring loop the zone-judge compares states instead (`author-zone`, The loop): a list of problems drawn from one corner's cameras is how a zone gets polished in one corner.
+
 ## Render the review
 
 1. **Review cameras.** Each area keeps saved review cameras (`saveReviewCamera`): its zone-in or approach at eye level, an oblique from above, each landmark, and each place the concept art shows (`compareToConcept` with `saveAs`, matched to the art). A camera keeps an hour (`sky`) where the light matters, such as a night camera at a landmark, a lamp-lit street, or a pool by moonlight, and renders at that hour wherever it renders. `renderReviewSet` renders them all on one sheet, each at its own hour, or every camera at one hour with `sky` (a lit area at the zone's hour and at night); give each its note, what to judge there. Once the zone is deployed, the same cameras are shot in the client (below).
@@ -84,7 +86,7 @@ Each item says what it looks like and where it shows. Severity: **blocking** bre
 
 ## The critic
 
-After each authoring step (`author-zone`), and before showing work to the owner, have the zone-critic agent judge the review renders: start it with the Agent tool (`subagent_type` `zone-critic`) and give it only:
+Before showing work to the owner, have the zone-critic agent judge the review renders: start it with the Agent tool (`subagent_type` `zone-critic`) and give it only:
 
 - the zone, and the step just done (what kind of work, which areas), in one line;
 - the concept art's paths;

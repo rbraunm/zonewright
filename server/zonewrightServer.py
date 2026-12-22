@@ -9,6 +9,7 @@ import json
 import math
 import os
 import shutil
+import string
 import sys
 from pathlib import Path
 
@@ -67,12 +68,14 @@ import skyDrawing
 import slopeBands
 import toolingLog
 import viewerLight
+import viewScores
 import viewSheets
 import toolingManifest
 import toolingStatus
 import toolingSync
 import surveyFields
 import zoneInterpretation
+import zonePasses
 import zoneSources
 import zoneDeployment
 import zoneSurvey
@@ -2484,6 +2487,86 @@ async def createTerrainGrid(context: Context, name: str, size: list[float], spac
 
 
 @guardedTool()
+async def buildCliff(
+  context: Context, name: str, path: list | dict, bottom: float, top: float, material: str, ground: str = "ground", side: str | None = None,
+  bands: list[dict] | None = None, crestMaterial: str | None = None, worldUnitsPerRepeat: float = 90.0, shape: dict | None = None, seed: int = 0,
+):
+  """Build a cliff of real rock against the ground's wall, along a line drawn in the open at the wall's foot: buttresses, columns with
+  cracks between them, level beds with grooves, a broken crest, an apron at the foot, every plane a flat face that takes its own light.
+  Ground pushed up from a grid cannot be any of that at any texture. The face stands sheer from the foot from `bottom` to `top` (one
+  tier of the wall; build each tier its own), and its top runs back into the ground as a ledge. path is that line, [[x, y], ...], or
+  {"outline": [[x, y], ...]}, a butte or a spire standing free, rock all round and its crest across the top (a skyline is made of them), or
+  {"level": height, "from": [x, y], "to": [x, y]}, which traces the foot of the wall where the ground rises past level (a little over the
+  floor in front of it) from one point to the other. Graded ways and cave mouths through the wall are left open, plots kept clear, and
+  the face goes back into the ground's own wall beside them and at its ends. The wall is found on whichever side of
+  the line it stands nearest (side "left" or "right" of the line as drawn decides it). bands [{"from": height, "material": name}, ...]
+  changes the rock by bed, so strata run level the length of a canyon when its cliffs share their heights; crestMaterial covers the top.
+  shape changes the form, any of {"buttress": {"length": [least, most], "out"}, "column": {"width": [least, most], "out", "edge"},
+  "bed": {"height": [least, most], "groove", "step"}, "crest": {"drop"}, "batter", "apron", "apronOut"}, in world units (batter and
+  apron are shares); the seed only draws the sizes. Vary the shape between cliffs as the land does: one shape everywhere is wallpaper
+  again. Built again under its name it is replaced. It is terrain: players collide with it and it exports as ground.
+  bakeShade after, or its cracks are as bright as its faces."""
+  return await callBridge(context, "buildCliff", {
+    "name": name, "path": path, "bottom": bottom, "top": top, "material": material, "ground": ground, "side": side, "bands": bands,
+    "crestMaterial": crestMaterial, "worldUnitsPerRepeat": worldUnitsPerRepeat, "shape": shape, "seed": seed,
+  })
+
+
+paletteCollection = "palette"
+
+
+async def paletteSource(context, zone, model):
+  """The hidden object plantings copy a client model from, placed the first time a palette names it."""
+  # The catalog names a model by its file, the client's links by its stem.
+  model = model.removesuffix(".mod")
+  folder, details = await anyio.to_thread.run_sync(eqModel, zone, model)
+  record, _ = shippedPiece(details, None)
+  name = f"{paletteCollection} {model} of {zone}"
+  await callBridge(context, "keepPaletteSource", {"modelFolder": str(folder), "name": name, "clientModel": record, "collection": paletteCollection})
+  return name
+
+
+@guardedTool()
+async def plantRegions(context: Context, name: str, regions: list[str], palette: list[dict], notOn: list[str] = [], seed: int = 0):
+  """Plant a palette over whole regions in one go, or plant again the planting of that name: trees, shrubs, grass, boulders, each entry
+  {"model": a client model, "zone": the zone whose archives hold it} (it ships with the zone as placeObject's scenery does) or
+  {"source": an object of the file to copy}, with "per10k": how many per 10,000 square units, "scale":
+  [least, most], "slope": [least, most] degrees it stands on, "sink": share of its height in the ground, "lean": 0 upright to 1 square to
+  the ground, "clump": [least, most] together, "spread": the clump's reach, "favors": "wallFoot", "water", "open" or null, "within":
+  how near the favored thing, "apart": how near each other as a share of their widths}. Put large things first: later entries keep clear
+  of them. notOn names materials nothing grows on (paving). Nothing is planted on plots, graded ways, or water, in what already stands, or in part of a region a smaller unnamed region
+  holds. The client's outdoor zones place 1 to 3 things per 10,000 square units over all. The planting is a collection of linked copies,
+  each movable; planting again under the name replaces them all."""
+  entries = []
+  for entry in palette:
+    if "model" not in entry:
+      entries.append(entry)
+      continue
+    if "source" in entry or "zone" not in entry:
+      raise ToolError(f"A palette entry names a client model with its zone, or a source of the file, not both: {entry!r}")
+    entries.append({key: value for key, value in entry.items() if key not in ("model", "zone")} | {"source": await paletteSource(context, entry["zone"], entry["model"])})
+  return await callBridge(context, "plant", {"name": name, "regions": regions, "palette": entries, "seed": seed, "notOn": notOn})
+
+
+@guardedTool()
+async def bakeShade(context: Context, strength: float = 0.75, reach: float = 240.0, rays: int = 20, floor: float = 0.18):
+  """Bake into the terrain how much open sky each point of it sees, so cracks, wall feet, gullies and overhangs draw darker than open faces,
+  in previews and in the exported zone (as baked light, the client's own way). The client lights a vertex by its normal alone; without
+  this every fold of rock is as bright as the next. strength 0 to 1 is how dark a shut-in point gets (0 removes the bake), reach how far
+  off rock still shades, floor the least light left. Bake again after shaping ground or building cliffs: what is there stays as it was."""
+  baked = (await callBridge(context, "bakeShade", {"strength": strength, "reach": reach, "rays": rays, "floor": floor}))["meshes"]
+  darkest = sorted(baked, key=lambda entry: entry["middling"])[:5]
+  return {"meshes": len(baked), "vertices": sum(entry["vertices"] for entry in baked), "darkest": darkest}
+
+
+@guardedTool()
+async def getRockAndPlanting(context: Context):
+  """The cliffs (buildCliff) and plantings (plantRegions) of the open file, each with everything it was built from, to change and build
+  again under its name."""
+  return (await callBridge(context, "getCliffs", {})) | (await callBridge(context, "getPlantings", {}))
+
+
+@guardedTool()
 async def createRockFromOutline(
   context: Context, name: str, outline: list[list[float]], top: float, underside: dict, flare: list[list[float]] | None = None,
   spacing: float = 16.0, ground: str | None = None, collection: str | None = None,
@@ -3344,47 +3427,6 @@ async def renderSketch(
   return [Image(data=outputPath.read_bytes(), format="png"), result]
 
 
-@guardedTool()
-def compareRenders(before: str, after: str, beforeLabel: str = "before", afterLabel: str = "after"):
-  """Two renders of the same view (renderView's outputPath before and after a change) side by side, with a change map: the after view
-  dimmed and every changed pixel in red; and how much of the view changed and where (pixel bounds [left, top, right, bottom]).
-  Identical input renders byte-identical, so red marks real change, as long as both used one camera: render the second with the
-  first's eye and target (a frame view re-frames on objects that changed size, and a standAt view stands on ground that moved)."""
-  outputPath = newRenderPath().with_suffix(".jpg")
-  try:
-    compared = viewSheets.compareSheet(before, after, outputPath, [beforeLabel, afterLabel])
-  except ValueError as error:
-    raise ToolError(str(error)) from error
-  return [Image(data=outputPath.read_bytes(), format="jpeg"), {"outputPath": str(outputPath)} | compared]
-
-
-@guardedTool()
-async def renderOrbit(
-  context: Context, objects: list[str], pitchDegrees: float = -25.0, views: int = 8, shading: str = "client", guides: bool = True,
-):
-  """Look all the way round named objects: `views` frame views (2 to 12) at headings evenly round them, the first looking along +Y (the game's west),
-  from pitchDegrees (negative looks down), each framed so the objects fit, on one sheet labeled by heading. For judging a form from
-  every side, and which sides need work."""
-  if not 2 <= views <= 12:
-    raise ToolError(f"views is 2 to 12, got {views}")
-  zone = await callBridge(context, "getZoneProperties", {})
-  sky = await zoneSky(zone)
-  emitters = await previewEmitterAssets()
-  cells = []
-  for index in range(views):
-    heading = 360 * index / views
-    outputPath = newRenderPath()
-    await callBridge(context, "renderView", {
-      "view": {"frame": {"objects": objects, "headingDegrees": heading, "pitchDegrees": pitchDegrees}}, "outputPath": str(outputPath),
-      "figureModel": None, "shading": shading, "bandHeight": 50.0, "guides": guides, "sky": sky, "swimVolumes": False, "labels": None,
-      "emitters": emitters,
-    })
-    cells.append((viewSheets.openRender(outputPath), f"looking {heading:g} degrees"))
-  sheetPath = newRenderPath().with_suffix(".jpg")
-  size = viewSheets.writeGrid(cells, 4 if views > 4 else views, sheetPath)
-  return [Image(data=sheetPath.read_bytes(), format="jpeg"), {"outputPath": str(sheetPath), "views": views} | size]
-
-
 # A sheet holds at most this many views, so it stays well inside what a tool result can carry.
 sheetViews = 16
 sheetColumns = 4
@@ -3415,6 +3457,33 @@ async def renderSheet(context, zone, views, labels, shading, figureModel, swimVo
   size = viewSheets.writeGrid(cells, min(sheetColumns, len(cells)), sheetPath, heading=heading)
   drawn = [None if sky is None else drawnSky(state) for sky, state in zip(skies, states)]
   return Image(data=sheetPath.read_bytes(), format="jpeg"), {"outputPath": str(sheetPath)} | size, paths, drawn
+
+
+@guardedTool()
+async def renderOrbit(
+  context: Context, objects: list[str], pitchDegrees: float = -25.0, views: int = 8, shading: str = "client", guides: bool = True,
+):
+  """Look all the way round named objects: `views` frame views (2 to 12) at headings evenly round them, the first looking along +Y (the game's west),
+  from pitchDegrees (negative looks down), each framed so the objects fit, on one sheet labeled by heading. For judging a form from
+  every side, and which sides need work."""
+  if not 2 <= views <= 12:
+    raise ToolError(f"views is 2 to 12, got {views}")
+  zone = await callBridge(context, "getZoneProperties", {})
+  sky = await zoneSky(zone)
+  emitters = await previewEmitterAssets()
+  cells = []
+  for index in range(views):
+    heading = 360 * index / views
+    outputPath = newRenderPath()
+    await callBridge(context, "renderView", {
+      "view": {"frame": {"objects": objects, "headingDegrees": heading, "pitchDegrees": pitchDegrees}}, "outputPath": str(outputPath),
+      "figureModel": None, "shading": shading, "bandHeight": 50.0, "guides": guides, "sky": sky, "swimVolumes": False, "labels": None,
+      "emitters": emitters,
+    })
+    cells.append((viewSheets.openRender(outputPath), f"looking {heading:g} degrees"))
+  sheetPath = newRenderPath().with_suffix(".jpg")
+  size = viewSheets.writeGrid(cells, 4 if views > 4 else views, sheetPath)
+  return [Image(data=sheetPath.read_bytes(), format="jpeg"), {"outputPath": str(sheetPath), "views": views} | size]
 
 
 @guardedTool()
@@ -3510,6 +3579,270 @@ async def renderReviewSet(context: Context, names: list[str] | None = None, shad
   return [sheet, size | {"cameras": [
     {"name": name, "note": cameras[name]["note"], "outputPath": path, "sky": stated} for name, path, stated in zip(chosen, paths, drawn)
   ]}]
+
+
+referenceZones = ("neighborhood", "roost", "wallofslaughter", "mesa", "crescent", "highpasshold", "freeportwest", "steppes")
+referenceEyes = 12
+sweepSheetViews = 12
+sweepColumns = 3
+judgedPerSheet = 3
+
+
+async def renderEyes(context, views, facts=True):
+  """Perspective views rendered from one preview (bridgeSweep.renderViews): each one's render and, when asked for, facts, in order."""
+  zone = await callBridge(context, "getZoneProperties", {})
+  sky, emitters = await zoneSky(zone), await previewEmitterAssets()
+  folder = newRenderPath().with_suffix("")
+  folder.mkdir()
+  paths = [str(folder / f"{index:03d}.png") for index in range(len(views))]
+  await context.report_progress(0, len(views), f"looking from {len(views)} places")
+  return (await callBridge(context, "renderViews", {"views": views, "outputPaths": paths, "sky": sky, "emitters": emitters, "facts": facts}))["views"]
+
+
+def referenceFolder():
+  return toolingRoot / "sweeps" / "reference"
+
+
+def referenceViews():
+  reference = viewScores.Reference(referenceFolder())
+  if not reference.views:
+    raise ToolError("No client views to place this zone's among: surveyClientViews takes them once (with the work file saved, since it opens the client's zones)")
+  return reference
+
+
+@guardedTool()
+async def surveyClientViews(context: Context, zones: list[str] = list(referenceZones)):
+  """Take the client views sweepZone places a zone's among: each client zone imported and looked at from eyes chosen by the same rule as
+  a sweep's, measured, and kept under the tooling root (never in a repository) with its pictures. Once per machine, or again for zones
+  whose kind suits the zone being built. Refused while the open file has unsaved changes; the open work file is opened again after.
+  Returns a sheet of the middling view of each zone, which is what an ordinary look at an EverQuest zone is."""
+  status = await callBridge(context, "getStatus", {})
+  if status["unsavedChanges"]:
+    raise ToolError("The open file has unsaved changes and this opens the client's zones: saveFile first")
+  folder = referenceFolder()
+  folder.mkdir(parents=True, exist_ok=True)
+  with SceneHold("surveyClientViews") as hold:
+    try:
+      for index, zone in enumerate(zones):
+        hold.at(f"looking at {zone}, {index + 1} of {len(zones)}")
+        await callBridge(context, "newFile", {"discardUnsavedChanges": True})
+        await importZone(context, zone)
+        await setZoneProperties(
+          context, specialAmbientColor=[0, 0, 0], fogOn=False, fogStart=50, fogEnd=2000, fogDensity=0.33, minClip=50, maxClip=6000,
+          newEngineZone=True, shortName=zone, sky={"type": zone, "hour": 12, "minute": 0},
+        )
+        chosen = (await callBridge(context, "chooseEyes", {"regions": None, "perRegion": referenceEyes, "seed": 1}))["eyes"]
+        stood = (await callBridge(context, "standEyes", {"eyes": chosen}))["views"]
+        kept = []
+        for eye, view, seen in zip(chosen, stood, await renderEyes(context, stood), strict=True):
+          measured = viewScores.measureView(seen["outputPath"], seen["facts"])
+          if measured is not None:
+            kept.append({"name": f"{zone} {eye['name']}", "view": view, "render": seen["outputPath"], "measures": measured})
+        (folder / f"{zone}.json").write_text(json.dumps({"zone": zone, "views": kept}, indent=1), encoding="utf-8")
+    finally:
+      await callBridge(context, "newFile", {"discardUnsavedChanges": True})
+      if status["filePath"] is not None:
+        await openWorkFile(context, status["filePath"], True)
+  reference = referenceViews()
+  cells, middling = [], []
+  for zone in zones:
+    views = json.loads((folder / f"{zone}.json").read_text(encoding="utf-8"))["views"]
+    ranked = sorted(((reference.standings(view["measures"])[1], view) for view in views), key=lambda pair: pair[0])
+    level, view = ranked[len(ranked) // 2]
+    cells.append((viewSheets.openRender(view["render"]), f"{view['name']}: standing {level}"))
+    middling.append({"zone": zone, "views": len(views), "standing": round(sum(pair[0] for pair in ranked) / len(ranked))})
+  sheetPath = newRenderPath().with_suffix(".jpg")
+  size = viewSheets.writeGrid(cells, sweepColumns, sheetPath, heading="The middling view of each client zone")
+  return [Image(data=sheetPath.read_bytes(), format="jpeg"), {"outputPath": str(sheetPath)} | size | {
+    "zones": middling, "referenceZones": reference.zones, "referenceViews": len(reference.views),
+  }]
+
+
+async def sweptViews(context, eyes):
+  """The eyes stood on today's ground, rendered, measured, and placed among the client's views; and the eyes left with no ground."""
+  reference = referenceViews()
+  stood = (await callBridge(context, "standEyes", {"eyes": eyes}))["views"]
+  lost = [eye["name"] for eye, view in zip(eyes, stood) if view is None]
+  standing = [(eye, view) for eye, view in zip(eyes, stood) if view is not None]
+  views = []
+  for (eye, view), seen in zip(standing, await renderEyes(context, [view for _, view in standing]), strict=True):
+    measured = viewScores.measureView(seen["outputPath"], seen["facts"])
+    each, level = (None, None) if measured is None else reference.standings(measured)
+    views.append({
+      "name": eye["name"], "region": eye["region"], "view": view, "render": seen["outputPath"], "standing": level, "standings": each,
+      "measures": measured, "facts": {key: value for key, value in seen["facts"].items() if key != "sky"},
+    })
+  return views, lost
+
+
+def sweepFolder(workFile):
+  return toolingRoot / "sweeps" / checkpoints.workFileKey(workFile)
+
+
+def lastSweep(workFile):
+  kept = sorted(sweepFolder(workFile).glob("*.json"))
+  return json.loads(kept[-1].read_text(encoding="utf-8")) if kept else None
+
+
+@guardedTool()
+async def sweepZone(context: Context, perRegion: int = 3, chooseAgain: bool = False):
+  """Look at the whole zone from places nobody picked, and say where it is weakest. Every region players enter gets perRegion eyes,
+  standing by a fixed rule where a player can stand in it and looking level, by turns down the longest sight and at what stands at
+  middle distance; the same eyes look again in every later sweep, on the ground as it then is (chooseAgain picks them anew, after a
+  layout change). Each view is measured (viewScores: materials, the largest material's share, the surfaces' relief, the contrast of its
+  masses, the spread of its colors) and placed among client zones' views taken the same way (surveyClientViews): its standing, 0 to
+  100, about 50 for an ordinary client view. Returns the sheet of the weakest views, and the regions from the weakest up with each
+  one's weakest measure and its change since the last sweep. Start here: the next pass goes to the regions at the top of the list,
+  whatever is nearest finished elsewhere. A standing says where to work, never whether a view is good: judgePass says that."""
+  workFile = await openWorkFilePath(context, "sweepZone")
+  regions = [region["name"] for region in (await callBridge(context, "getRegions", {}))["regions"] if region["access"] == "play"]
+  if not regions:
+    raise ToolError("The zone has no regions players enter; createRegion lays out the plan first")
+  before = None if chooseAgain else lastSweep(workFile)
+  eyes = [] if before is None else [eye for eye in before["eyes"] if eye["region"] in regions]
+  short = [] if before is None else [item for item in before["short"] if item["region"] in regions]
+  unseen = [region for region in regions if region not in {item["region"] for item in [*eyes, *short]}]
+  if unseen:
+    chosen = await callBridge(context, "chooseEyes", {"regions": unseen, "perRegion": perRegion, "seed": 1})
+    eyes, short = eyes + chosen["eyes"], short + chosen["short"]
+  views, lost = await sweptViews(context, eyes)
+  rows = viewScores.byRegion(views, None if before is None else before["views"])
+  folder = sweepFolder(workFile)
+  folder.mkdir(parents=True, exist_ok=True)
+  recordPath = folder / f"{datetime.datetime.now(datetime.UTC):%Y%m%d-%H%M%S}.json"
+  recordPath.write_text(json.dumps({"eyes": eyes, "short": short, "views": views, "regions": rows}, indent=1), encoding="utf-8")
+  ranked = sorted((view for view in views if view["standing"] is not None), key=lambda view: view["standing"])
+  if not ranked:
+    raise ToolError("No eye of the sweep sees anything but sky")
+  shown = ranked[:sweepSheetViews]
+  cells = [(viewSheets.openRender(view["render"]), f"{view['name']}: {view['standing']}, weakest in {min(view['standings'], key=view['standings'].get)}") for view in shown]
+  sheetPath = newRenderPath().with_suffix(".jpg")
+  size = viewSheets.writeGrid(cells, sweepColumns, sheetPath, heading=f"The weakest {len(shown)} of {len(ranked)} views")
+  return [Image(data=sheetPath.read_bytes(), format="jpeg"), {"outputPath": str(sheetPath)} | size | {
+    "standing": round(sum(view["standing"] for view in ranked) / len(ranked)), "regions": rows, "record": str(recordPath),
+    "eyesWithoutGround": lost, "tooFewPlacesToStand": short, "measures": {name: meaning for name, (_, meaning) in viewScores.measures.items()},
+  }]
+
+
+async def passRenders(context, record):
+  """Each of a pass's views rendered: {view name: render}. A sweep's eye stands on the ground as the candidate has it, and from its
+  last pose where the candidate leaves it none (a pit there is the candidate's to answer for)."""
+  eyes = [view for view in record["views"] if "eye" in view]
+  stood = (await callBridge(context, "standEyes", {"eyes": [view["eye"] for view in eyes]}))["views"]
+  poses = {view["name"]: pose for view, pose in zip(eyes, stood, strict=True) if pose is not None}
+  seen = await renderEyes(context, [poses.get(view["name"], view["view"]) for view in record["views"]], facts=False)
+  return {view["name"]: result["outputPath"] for view, result in zip(record["views"], seen, strict=True)}
+
+
+async def putBack(context, checkpoint, workFile):
+  """The work file as a pass's checkpoint holds it, opened over whatever the pass left."""
+  checkpointPath, _ = callReportingFailures(checkpoints.findCheckpoint, toolingRoot, checkpoint)
+  await anyio.to_thread.run_sync(callReportingFailures, checkpoints.restoreOver, checkpointPath, workFile)
+  await openWorkFile(context, workFile, True)
+
+
+@guardedTool()
+async def startPass(context: Context, goal: str, regions: list[str], cameras: list[str] = []):
+  """Begin a pass: one goal, the regions it works in, and the zone as it stands kept as the candidate to beat. The pass is judged from
+  the last sweep's eyes in those regions, the named review cameras, and two eyes elsewhere (what a pass spoils outside its regions
+  counts), rendered now. Then work freely; keepVariant keeps a try and puts the start back for another, judgePass compares, endPass keeps
+  the winner or puts the start back. `goal` is the one large thing a player should see change ("the canyon walls read as banded cliffs"),
+  not a list of fixes. The result says which regions stand lower than these: work there first unless there is a reason not to."""
+  workFile = await openWorkFilePath(context, "startPass")
+  if zonePasses.openPass(toolingRoot, workFile) is not None:
+    raise ToolError("A pass is in progress; endPass ends it")
+  swept = lastSweep(workFile)
+  if swept is None:
+    raise ToolError("Sweep the zone first (sweepZone): a pass goes where the zone is weakest and is judged from the sweep's eyes")
+  known = {region["name"] for region in (await callBridge(context, "getRegions", {}))["regions"]}
+  if not regions or set(regions) - known:
+    raise ToolError(f"Name the regions the pass works in; unknown: {sorted(set(regions) - known)}; regions: {sorted(known)}")
+  eyes = {eye["name"]: eye for eye in swept["eyes"]}
+  inside = [view for view in swept["views"] if view["region"] in regions]
+  elsewhere = [view for view in swept["views"] if view["region"] not in regions]
+  views = [{"name": view["name"], "view": view["view"], "eye": eyes[view["name"]]} for view in inside + elsewhere[::max(1, len(elsewhere) // 2)][:2]]
+  views += [{"name": name, "view": {"camera": name}} for name in cameras]
+  record = callReportingFailures(zonePasses.newPass, workFile, goal, regions, views)
+  checkpoint = (await checkpointOpenFile(context, f"pass {record['pass']} start"))["name"]
+  zonePasses.addCandidate(record, zonePasses.start, checkpoint, await passRenders(context, record))
+  zonePasses.writePass(toolingRoot, record)
+  standing = {row["region"]: row["standing"] for row in swept["regions"]}
+  highest = max((standing[region] for region in regions if region in standing), default=None)
+  return {
+    "pass": record["pass"], "goal": goal, "views": [view["name"] for view in views], "checkpoint": checkpoint,
+    "standings": {region: standing.get(region) for region in regions},
+    "weakerElsewhere": [] if highest is None else [row for row in swept["regions"] if row["standing"] < highest and row["region"] not in regions],
+  }
+
+
+@guardedTool()
+async def keepVariant(context: Context, name: str, another: bool = True):
+  """Keep the zone as the pass has it now as a variant: saved as a checkpoint and rendered from the pass's views. With another, the zone
+  goes back to the pass's start, so the next variant is built from the same place and stands on its own; two or three unlike tries
+  judged together find a better zone than one try reworked again and again. another false leaves the zone as it is, for the last one."""
+  workFile = await openWorkFilePath(context, "keepVariant")
+  record = callReportingFailures(zonePasses.requirePass, toolingRoot, workFile)
+  callReportingFailures(zonePasses.requireNewCandidate, record, name)
+  checkpoint = (await checkpointOpenFile(context, f"pass {record['pass']} {len(record['candidates'])}"))["name"]
+  zonePasses.addCandidate(record, name, checkpoint, await passRenders(context, record))
+  zonePasses.writePass(toolingRoot, record)
+  if another:
+    await putBack(context, record["candidates"][zonePasses.start]["checkpoint"], workFile)
+  return {"pass": record["pass"], "candidates": list(record["candidates"]), "zoneNow": "the pass's start" if another else name}
+
+
+@guardedTool()
+async def judgePass(context: Context):
+  """Lay the kept variants and the pass's start side by side for a judge who does not know which is which: sheets of three views, each
+  view's pictures lettered in an order drawn anew. Give the zone-judge agent this result and the concept art's paths, and nothing else:
+  the pass's goal alone would tell it which picture is new. Pass its verdicts to endPass. Do not judge your own work."""
+  workFile = await openWorkFilePath(context, "judgePass")
+  record = callReportingFailures(zonePasses.requirePass, toolingRoot, workFile)
+  sealed = callReportingFailures(zonePasses.seal, record)
+  count, sheets = len(record["candidates"]), []
+  for first in range(0, len(record["views"]), judgedPerSheet):
+    cells = []
+    for view in record["views"][first:first + judgedPerSheet]:
+      cells += [(viewSheets.openRender(record["candidates"][name]["renders"][view["name"]]), f"{view['name']}: {letter}") for letter, name in sealed[view["name"]].items()]
+    path = newRenderPath().with_suffix(".jpg")
+    viewSheets.writeGrid(cells, count, path)
+    sheets.append(str(path))
+  zonePasses.writePass(toolingRoot, record)
+  intents = {region["name"]: region["intent"] for region in (await callBridge(context, "getRegions", {}))["regions"] if region["name"] in record["regions"]}
+  return {"regions": intents, "sheets": sheets, "views": [view["name"] for view in record["views"]], "letters": list(string.ascii_uppercase[:count])}
+
+
+@guardedTool()
+async def endPass(context: Context, verdicts: dict = {}, broken: list[dict] = [], notes: str = "", ownerChose: str | None = None):
+  """End the pass on the judge's verdicts {view: letter or "same"} (every view) and broken [{"view", "letter"}] (pictures showing what no
+  player should see). The candidate preferred in the most views is opened and saved; the zone as the pass found it wins ties, and a view
+  a candidate breaks and the start does not is no win for it. toFix lists what the winner still breaks: put it right first. notes keeps the judge's one largest remaining problem, for the next pass.
+  ownerChose names the candidate the owner picked, or start to give the pass up unjudged, and stands over any verdict."""
+  workFile = await openWorkFilePath(context, "endPass")
+  record = callReportingFailures(zonePasses.requirePass, toolingRoot, workFile)
+  if ownerChose is None:
+    result = callReportingFailures(zonePasses.tally, record, verdicts, broken)
+  elif ownerChose in record["candidates"]:
+    result = {"winner": ownerChose, "chosen": True}
+  else:
+    raise ToolError(f"'{ownerChose}' is no candidate of this pass; it holds {list(record['candidates'])}")
+  await putBack(context, record["candidates"][result["winner"]]["checkpoint"], workFile)
+  record["ended"] = {"at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), "notes": notes} | result
+  zonePasses.writePass(toolingRoot, record)
+  return {"pass": record["pass"], "goal": record["goal"], "kept": result["winner"] != zonePasses.start} | result
+
+
+@guardedTool()
+async def getPasses(context: Context):
+  """The work file's passes, oldest first: each one's goal, regions, candidates, which was kept, how the views were judged, and the
+  judge's notes (ended None for the one in progress); and the regions of the last sweep. A run of passes taken back, or of kept passes
+  that never moved a region's standing, says the approach is wrong, not that it needs one more try."""
+  workFile = await openWorkFilePath(context, "getPasses")
+  swept = lastSweep(workFile)
+  return {
+    "passes": [{key: record[key] for key in ("pass", "goal", "regions", "ended")} | {"candidates": list(record["candidates"])} for record in zonePasses.readPasses(toolingRoot, workFile)],
+    "regions": None if swept is None else swept["regions"],
+  }
 
 
 async def viewedSubject(context, nodes, description, target):
@@ -4837,23 +5170,6 @@ async def placeCopies(
 
 
 @guardedTool()
-async def generateCopies(
-  context: Context, source: str, pattern: dict, jitter: dict | None = None, seed: int = 0, collection: str | None = None,
-  settle: bool = True, depth: float = 0.0, tiltShare: float = 0.0,
-):
-  """A set of linked copies laid out by a pattern, as a starting point to edit copy by copy: {"row": {from: [x, y], to: [x, y], count
-  or spacing, facing: "along"}}, {"grid": {center, size [across, along], spacing [across, along], turnDegrees}}, {"ring": {center,
-  radius, count, startDegrees, facing: "out", "in", or "along"}}, or {"route": {path: [[x, y], ...], spacing, offset (to the right),
-  facing: "along"}}; facing turns each copy's +X (the way EQ models face) out, in, or along. jitter varies each copy, seeded:
-  turnDegrees [low, high], tiltDegrees [low, high] (each horizontal axis, either way), scale [low, high], position (a random nudge up to
-  that far). Copies settle onto the ground by footprint from above the whole scene unless settle is false; tiltShare leans them
-  toward the slope instead of tilting them at random. Returns the copies as placeCopies does."""
-  return await callBridge(context, "generateCopies", {
-    "source": source, "pattern": pattern, "jitter": jitter, "seed": seed, "collection": collection, "settle": settle, "depth": depth, "tiltShare": tiltShare,
-  })
-
-
-@guardedTool()
 async def settleObjects(context: Context, names: list[str], depth: float = 0.0, tiltShare: float = 0.0, onto: str | None = None):
   """Drop objects onto what lies below them by their footprint rather than their origin, from above the whole scene, or where rock lies
   over ground at their middle (a cave's ceiling, an overhang, a roof: the first face over each, looked for from halfway up it and met
@@ -4877,27 +5193,6 @@ async def placeOnSurface(context: Context, objectNames: list[str], at: list[list
   other; optionally tilted to the surface normal keeping their heading, then lifted `offset`. To set props by their footprint,
   settleObjects drops them from above the whole scene, or from their own tops where rock lies over them."""
   return await callBridge(context, "placeOnSurface", {"objectNames": objectNames, "at": at, "alignToNormal": alignToNormal, "surfaceObjects": surfaceObjects, "offset": offset})
-
-
-@guardedTool()
-async def scatterInRegion(
-  context: Context, sourceObject: str, region: dict, density: float, minimumSpacing: float, collection: str,
-  yawRangeDegrees: list[float] = [0, 360], scaleRange: list[float] = [1, 1], alignToNormal: bool = False,
-  maximumSlopeDegrees: float = 90, surfaceObjects: list[str] | None = None, castFromHeight: float | None = None, seed: int = 0,
-  avoidObjects: list[str] | None = None, avoidClearance: float = 0.0,
-):
-  """Scatter linked copies of an object over a region ({"circle": {center, radius}} or {"polygon": [[x,y], ...]}): `density` per 10,000
-  square units, at least `minimumSpacing` apart, random yaw within yawRangeDegrees, each copy's scale the source's times a factor from
-  scaleRange, dropped from `castFromHeight` (default just above the scene) onto what players stand on (not water, faces players pass
-  through, guides, regions, spawns, or doors; never the source) or only onto surfaceObjects, every face of them, skipped where steeper than maximumSlopeDegrees or inside or within
-  avoidClearance of any avoidObjects. Without castFromHeight, refused where rock lies over ground at any of the region's points (a
-  cave under a hill, an overhang), naming one: give castFromHeight, just under the rock's underside for the ground under it, or above
-  the top. Deterministic for a seed."""
-  return await callBridge(context, "scatterInRegion", {
-    "sourceObject": sourceObject, "region": region, "density": density, "minimumSpacing": minimumSpacing, "yawRangeDegrees": yawRangeDegrees,
-    "scaleRange": scaleRange, "alignToNormal": alignToNormal, "maximumSlopeDegrees": maximumSlopeDegrees, "surfaceObjects": surfaceObjects,
-    "castFromHeight": castFromHeight, "seed": seed, "collection": collection, "avoidObjects": avoidObjects, "avoidClearance": avoidClearance,
-  })
 
 
 @guardedTool()
@@ -5902,30 +6197,6 @@ async def gradePlot(context: Context, address: str, objectName: str, margin: flo
 ))
 async def assessPlot(context: Context, address: str):
   return await callBridge(context, "assessPlot", {"address": address})
-
-
-@guardedTool()
-async def layOutPlots(
-  context: Context, street: str, path: list[list[float]], side: str = "both", kind: str = "player", size: list[float] | None = None,
-  firstNumber: int = 101, gap: float = 20.0, setback: float = 20.0, items: int | None = None, pets: int | None = None,
-  features: list[str] | None = None, collection: str | None = None,
-):
-  """A starting point for a row of plots along a street: stations along `path` [[x, y], ...] a plot's width plus `gap` apart, each plot
-  `setback` from the path on `side` (left, right, or both, looking along the path), facing the street, addressed "<number> <street>".
-  Every place takes the next number from firstNumber in order along the street (left before right at each station) whether or not a
-  plot fits there, so an address says where along the street it stands and, on both sides, each side keeps its own odd or even
-  numbers; places where a plot would overlap another, find no ground, or find rock over ground (a cave under a hill: place those with
-  placePlot and their height) are skipped and listed with the address they leave free.
-  Refused when any of its addresses is taken. Then look at each plot and adjust it (editPlot, gradePlot, assessPlot): a street of
-  identical plots is a draft, not a neighborhood."""
-  if kind not in ("player", "guild"):
-    raise ToolError(f"kind is player or guild, got '{kind}'")
-  folder = await anyio.to_thread.run_sync(borderModelFolder, kind)
-  return await callBridge(context, "layOutPlots", {
-    "street": street, "path": path, "side": side, "kind": kind, "size": size, "firstNumber": firstNumber, "gap": gap, "setback": setback,
-    "items": items, "pets": pets, "tags": features, "borderFolder": folder, "collection": collection,
-  })
-
 
 
 @guardedTool(description=(

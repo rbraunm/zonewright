@@ -1,4 +1,3 @@
-import itertools
 import math
 
 from conftest import writePNG
@@ -513,46 +512,20 @@ def testTransformDuplicateOrganizeAndMeasure(stageBlenderServer):
   assert "A point without z needs snapToSurface, got [5.0, 0.0]" in noHeight
 
 
-def testPlaceOnSurfaceAndScatter(stageBlenderServer):
-  scatter = {
-    "sourceObject": "shrub", "region": {"circle": {"center": [-60, -60], "radius": 30}}, "density": 40, "minimumSpacing": 4,
-    "scaleRange": [0.8, 1.2], "maximumSlopeDegrees": 30, "seed": 11, "surfaceObjects": ["ground"],
-  }
-
+def testPlaceOnSurfaceDropsEachObjectOntoTheNamedSurfaceAtItsPoint(stageBlenderServer):
   async def steps(session):
     await freshScene(session)
     await session.expectSuccess("createTerrainGrid", {"name": "ground", "size": [200, 200], "spacing": 10, "location": [0, 0, 0]})
     await session.expectSuccess("sculptAtPoint", {"objectName": "ground", "mode": "raise", "center": [0, 0, 0], "radius": 40, "strength": 20, "falloff": "linear"})
     await session.expectSuccess("createPrimitive", {"kind": "cube", "name": "crate", "size": [2, 2, 2], "location": [0, 0, 100]})
     await session.expectSuccess("createPrimitive", {"kind": "cube", "name": "barrel", "size": [2, 2, 2], "location": [0, 0, 0]})
-    placed = await session.expectSuccess("placeOnSurface", {"objectNames": ["crate", "barrel"], "at": [[0, 0, 100], [20, 0, 100]], "alignToNormal": True, "surfaceObjects": ["ground"]})
-    await session.expectSuccess("createPrimitive", {"kind": "cone", "name": "shrub", "size": [2, 2, 4], "location": [0, 0, -500], "segments": 6})
-    first = await session.expectSuccess("scatterInRegion", scatter | {"collection": "shrubs"})
-    second = await session.expectSuccess("scatterInRegion", scatter | {"collection": "shrubsAgain"})
-    summary = await session.expectSuccess("getSceneSummary", {"objectLimit": 500})
-    return placed, first, second, summary
+    return await session.expectSuccess("placeOnSurface", {"objectNames": ["crate", "barrel"], "at": [[0, 0, 100], [20, 0, 100]], "alignToNormal": True, "surfaceObjects": ["ground"]})
 
-  placements, first, second, summary = stageBlenderServer.session(steps)
-  placed = placements["placements"]
+  placed = stageBlenderServer.session(steps)["placements"]
   assert placed[0]["location"] == [0.0, 0.0, 20.0]
   assert placed[0]["surface"] == "ground"
   assert placed[1]["location"][2] == 10.0
   assert placed[1]["slopeDegrees"] > 0
-  expectedCount = round(40 * math.pi * 30 * 30 / 10000)
-  assert first["targetCount"] == expectedCount
-  assert first["placed"] == expectedCount
-  assert first["rejected"] == {"noSurface": 0, "tooSteep": 0, "nearAvoidedObject": 0}
-  assert first["sharedMesh"] == "shrub"
-  byCollection = {}
-  for sceneObject in summary["objects"]:
-    for collection in sceneObject["collections"]:
-      byCollection.setdefault(collection, []).append(sceneObject["location"])
-  shrubs, shrubsAgain = byCollection["shrubs"], byCollection["shrubsAgain"]
-  assert len(shrubs) == expectedCount
-  assert sorted(shrubs) == sorted(shrubsAgain)
-  assert all(location[2] == 0.0 for location in shrubs)
-  assert all(math.hypot(location[0] + 60, location[1] + 60) <= 30 for location in shrubs)
-  assert min(math.dist(a[:2], b[:2]) for a, b in itertools.combinations(shrubs, 2)) >= 4
 
 
 def testKitAssetsLinkAsRelativeLibraries(stageBlenderServer, tmp_path):
@@ -675,29 +648,6 @@ def testAnInstanceOfNoMeshesHasNoSizeOrBounds(stageBlenderServer):
   assert detail["instanceCollection"] == "emptyKit"
   assert detail["dimensions"] is None and detail["worldMinimum"] is None and detail["worldMaximum"] is None
   assert [sceneObject["dimensions"] for sceneObject in summary["objects"] if sceneObject["name"] == "emptyInstance"] == [None]
-
-
-def testScatteredCopiesScaleFromTheSourcesOwnScale(stageBlenderServer):
-  scatter = {"sourceObject": "shrub", "region": {"circle": {"center": [0, 0], "radius": 30}}, "density": 20, "minimumSpacing": 6, "seed": 3}
-
-  async def steps(session):
-    await freshScene(session)
-    await session.expectSuccess("createTerrainGrid", {"name": "ground", "size": [100, 100], "spacing": 10, "location": [0, 0, 0]})
-    await session.expectSuccess("createPrimitive", {"kind": "cone", "name": "shrub", "size": [2, 2, 4], "location": [0, 0, -50], "segments": 6})
-    await session.expectSuccess("transformObjects", {"names": ["shrub"], "scale": [2, 2, 3]})
-    await session.expectSuccess("scatterInRegion", scatter | {"collection": "kept", "scaleRange": [1, 1]})
-    await session.expectSuccess("scatterInRegion", scatter | {"collection": "halved", "scaleRange": [0.5, 0.5]})
-    return await session.expectSuccess("getSceneSummary", {"objectLimit": 100})
-
-  summary = stageBlenderServer.session(steps)
-  byCollection = {}
-  for sceneObject in summary["objects"]:
-    for collection in sceneObject["collections"]:
-      byCollection.setdefault(collection, []).append(sceneObject)
-  # The shrub, 2 x 2 x 4, stands scaled to 4 x 4 x 12: copies at scale 1 keep that, and copies at a half are half of it.
-  assert len(byCollection["kept"]) == len(byCollection["halved"]) > 1
-  assert all(sceneObject["dimensions"] == [4.0, 4.0, 12.0] for sceneObject in byCollection["kept"])
-  assert all(sceneObject["dimensions"] == [2.0, 2.0, 6.0] for sceneObject in byCollection["halved"])
 
 
 def testCopiesCarryTheirChildrenAndMeshesTakeTheirObjectsNames(stageBlenderServer):

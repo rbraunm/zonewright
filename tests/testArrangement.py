@@ -119,62 +119,14 @@ def testCopiesRestOnAnObjectAndLieFlushOnARampKeepingTheirHeading(stageBlenderSe
   assert byName(rampAgain) == ramp
 
 
-def testPatternsPlaceAndFaceCopiesAndJitterRepeatsForASeed(stageBlenderServer):
-  jittered = {
-    "source": "post", "pattern": {"row": {"from": [0, 50], "to": [60, 50], "count": 6}}, "settle": False,
-    "jitter": {"turnDegrees": [-20, 20], "tiltDegrees": [2, 8], "scale": [0.8, 1.2], "position": 3},
-  }
-
-  async def steps(session):
-    await freshScene(session)
-    await session.expectSuccess("createPrimitive", {"kind": "cylinder", "name": "post", "size": [1, 1, 8], "location": [500, 500, 0], "segments": 6})
-    results = {}
-    for name, pattern in (
-      ("out", {"ring": {"center": [10, 20], "radius": 30, "count": 4, "startDegrees": 45, "facing": "out"}}),
-      ("in", {"ring": {"center": [10, 20], "radius": 30, "count": 4, "startDegrees": 45, "facing": "in"}}),
-      ("along", {"row": {"from": [0, 0], "to": [0, 30], "count": 3, "facing": "along"}}),
-      ("spaced", {"row": {"from": [0, 0], "to": [30, 0], "spacing": 12}}),
-      ("grid", {"grid": {"center": [0, 0], "size": [20, 10], "spacing": [10, 10], "turnDegrees": 90}}),
-      ("route", {"route": {"path": [[0, 0], [20, 0], [20, 20]], "spacing": 10, "offset": 2, "facing": "along"}}),
-    ):
-      results[name] = (await session.expectSuccess("generateCopies", {"source": "post", "pattern": pattern, "settle": False}))["copies"]
-    results["seeded"] = [(await session.expectSuccess("generateCopies", jittered | {"seed": seed}))["copies"] for seed in (7, 7, 8)]
-    refused = await session.expectError("generateCopies", jittered | {"settle": True, "tiltShare": 0.5})
-    return results, refused
-
-  results, refused = stageBlenderServer.session(steps)
-
-  def places(name):
-    return [[round(value, 3) for value in copy["location"]] for copy in results[name]]
-
-  def turns(name):
-    return [copy["rotationDegrees"][2] for copy in results[name]]
-
-  corner = round(30 * math.sqrt(0.5), 3)
-  assert places("out") == [[round(10 + x, 3), round(20 + y, 3), 0.0] for x, y in ((corner, corner), (-corner, corner), (-corner, -corner), (corner, -corner))]
-  assert turns("out") == [45.0, 135.0, -135.0, -45.0]
-  assert turns("in") == [-135.0, -45.0, 45.0, 135.0]
-  assert places("along") == [[0.0, 0.0, 0.0], [0.0, 15.0, 0.0], [0.0, 30.0, 0.0]] and turns("along") == [90.0, 90.0, 90.0]
-  assert places("spaced") == [[0.0, 0.0, 0.0], [12.0, 0.0, 0.0], [24.0, 0.0, 0.0]] and turns("spaced") == [0.0, 0.0, 0.0]
-  assert sorted(places("grid")) == [[x, y, 0.0] for x in (-5.0, 5.0) for y in (-10.0, 0.0, 10.0)]
-  # The route's copies sit 2 to the right of it, facing along it: east on the first leg, north on the second.
-  assert places("route") == [[0.0, -2.0, 0.0], [10.0, -2.0, 0.0], [22.0, 0.0, 0.0], [22.0, 10.0, 0.0], [22.0, 20.0, 0.0]]
-  assert turns("route") == [0.0, 0.0, 90.0, 90.0, 90.0]
-  first, repeated, other = ([[copy[key] for key in ("location", "rotationDegrees", "scale")] for copy in copies] for copies in results["seeded"])
-  assert first == repeated and first != other
-  for (x, y, _), (tiltX, tiltY, turn), scale in first:
-    assert abs(y - 50) <= 3 and 2 <= abs(tiltX) <= 8 and 2 <= abs(tiltY) <= 8 and -20 <= turn <= 20 and 0.8 <= scale <= 1.2
-  assert "jitter tiltDegrees and tiltShare both set each copy's tilt" in refused
-
-
 def testAKitInstanceSettlesOnTheGroundNotOnItself(stageBlenderServer):
   async def steps(session):
     await freshScene(session)
     await session.expectSuccess("createTerrainGrid", {"name": "ground", "size": [400, 400], "spacing": 10, "location": [0, 0, 0]})
     await session.expectSuccess("runPython", {"code": instancedStepCode})
-    return await session.expectSuccess("generateCopies", {"source": "stepInstance", "pattern": {"row": {"from": [-100, -100], "to": [100, -100], "count": 3}}})
+    return await session.expectSuccess("placeCopies", {"source": "stepInstance", "settle": True, "copies": [{"location": [x, -100]} for x in (-100, 0, 100)]})
 
-  generated = stageBlenderServer.session(steps)
+  placed = stageBlenderServer.session(steps)
   # Each copy of the kit's step, taller than a player's step, stands on the flat ground, not on its own step or the one it was copied from.
-  assert [copy["location"][2] for copy in generated["copies"]] == [0.0, 0.0, 0.0]
-  assert [copy["spans"] for copy in generated["copies"]] == [[0.0, instancedStepHeight]] * 3
+  assert [copy["location"][2] for copy in placed["copies"]] == [0.0, 0.0, 0.0]
+  assert [copy["spans"] for copy in placed["copies"]] == [[0.0, instancedStepHeight]] * 3

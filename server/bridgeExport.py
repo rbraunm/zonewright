@@ -396,7 +396,7 @@ def collectZoneExport(outputFolder, zoneName):
       continue
     if role == "terrain":
       part = meshArrays(sceneObject, depsgraph, numpy.array(sceneObject.matrix_world), materialName, bridgeMeshAccess.passableProperty in sceneObject)
-      shares = bridgeCaveLight.daylightShares(sceneObject)
+      shares = bridgeCaveLight.sceneLightShares(sceneObject)
       terrainParts.append(part)
       terrainShares.append(numpy.ones(len(part["positions"])) if shares is None else shares[part["sourceVertices"]])
       continue

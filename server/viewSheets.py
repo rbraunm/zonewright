@@ -19,9 +19,6 @@ nameColor = (20, 20, 20)
 nameSize = 15
 markRadius = 3
 markColor = (255, 255, 255)
-# A pixel counts as changed when a channel moved more than this (of 255); identical input renders byte-identical, so anything above
-# antialiasing noise is a real change.
-changeThreshold = 6
 dimShare = 0.35
 changeColor = numpy.array([230, 30, 30])
 
@@ -107,20 +104,3 @@ def writeNames(path, places):
     x, y = place["at"]
     board.place((x, y - markRadius - nameSize // 2 - 3), place["object"], nameColor, nameSize)
   image.save(path, "PNG")
-
-
-def compareSheet(beforePath, afterPath, outputPath, labels):
-  """Before, after, and a change map (the after view dimmed, changed pixels in red), with how much changed and where."""
-  before, after = openRender(beforePath), openRender(afterPath)
-  if before.size != after.size:
-    raise ValueError(f"The renders differ in size ({before.size} and {after.size}); compare two renders of the same view")
-  beforePixels = numpy.asarray(before, dtype=numpy.int16)
-  afterPixels = numpy.asarray(after, dtype=numpy.int16)
-  changed = numpy.abs(afterPixels - beforePixels).max(axis=2) > changeThreshold
-  grey = numpy.asarray(after.convert("L"), dtype=numpy.float64)[..., None] * dimShare
-  changeMap = numpy.where(changed[..., None], changeColor, numpy.repeat(grey, 3, axis=2)).astype(numpy.uint8)
-  share = float(changed.mean())
-  rows, columns = numpy.nonzero(changed)
-  bounds = None if not len(rows) else [int(columns.min()), int(rows.min()), int(columns.max()), int(rows.max())]
-  writeGrid([(before, labels[0]), (after, labels[1]), (Image.fromarray(changeMap), f"changed: {share:.1%} of the view")], 3, outputPath)
-  return {"changedShare": round(share, 4), "changedBounds": bounds}

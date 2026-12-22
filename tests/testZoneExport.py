@@ -12,7 +12,7 @@ import eqgFiles
 import eqgWriter
 import modelMeasures
 from conftest import everquestClient, writePNG
-from testHousing import decision, flatGround
+from testHousing import decision, flatGround, mainStreet, placePlots
 from testModelsAndDressing import freshScene
 
 environment = {
@@ -530,14 +530,14 @@ def testAFailedExportPutsBackTheLastArchiveAndItsSideFiles(stageBlenderServer, t
     await freshScene(session)
     await flatGround(session, tmp_path)
     await session.expectSuccess("setZoneHousing", decision)
-    laid = await session.expectSuccess("layOutPlots", {"street": "Main Street", "path": [[-300, 0], [300, 0]], "side": "both"})
+    await placePlots(session, mainStreet)
     await session.expectSuccess("placeEmitters", {"emitters": [{"name": "campfire01", "position": [5, 5, 1], "definition": 259, "lifespan": 4000000}]})
     await session.expectSuccess("saveFile", {"path": str(tmp_path / "teststreet.blend")})
     await session.expectSuccess("exportZone", {"path": str(archivePath), "purpose": "test"})
     before = files()
     await session.expectSuccess("runPython", {"code": replaceLaterEmitters})
     await session.expectSuccess("placeLights", {"lights": [{"name": "LIT_lamp01", "position": [0, -40, 8], "color": [1, 0.8, 0.5], "radius": 40}]})
-    await session.expectSuccess("removePlot", {"address": laid["placed"][0]["address"]})
+    await session.expectSuccess("removePlot", {"address": "101 Main Street"})
     await session.expectSuccess("saveFile", {})
     with archivePath.open("rb"):
       held = await session.expectError("exportZone", {"path": str(archivePath), "purpose": "test"})

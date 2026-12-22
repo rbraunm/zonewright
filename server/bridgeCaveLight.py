@@ -22,6 +22,8 @@ anchorProperty = "zonewrightCaveAnchor"
 anchorKeys = ({"objectName", "cave", "at", "side", "out"}, {"run", "over"})
 anchorSides = ("left", "right", "ceiling")
 previewCopySuffix = "Daylit"
+# The shade bridgeShade bakes, each vertex's share of scene light; its caves' daylight multiplies it.
+shadeAttribute = "zonewrightShade"
 # A run's section is measured against lining vertices at its middles (half its height over its floor) sampled this often along it.
 sampleSpacing = 2.0
 
@@ -61,6 +63,18 @@ def daylightShares(sceneObject):
   return shares
 
 
+def sceneLightShares(sceneObject):
+  """Each vertex's share of scene light as the preview draws it and export writes it: its baked shade times its caves' daylight, or None
+  for a mesh in full scene light."""
+  daylight = daylightShares(sceneObject) if bridgeCaveData.holdsCaves(sceneObject) else None
+  attribute = sceneObject.data.attributes.get(shadeAttribute)
+  if attribute is None:
+    return daylight
+  baked = numpy.empty(len(sceneObject.data.vertices), dtype=numpy.float32)
+  attribute.data.foreach_get("value", baked)
+  return baked.astype(numpy.float64) * (1.0 if daylight is None else daylight)
+
+
 def sectionGaps(line, points):
   """How far each point stands outside a run's section (its floor, walls, and top at its middle nearest the point, every sampleSpacing
   along it), 0 inside it; and that middle's distance along the run. A lining vertex lies on its own run's section, give or take the
@@ -79,14 +93,14 @@ def sectionGaps(line, points):
 
 
 def applyDaylight(preview):
-  """Draw each terrain holding daylit caves from a copy carrying the share of scene light (as the shade, 1 less the share, that the
+  """Draw each terrain holding daylit caves or baked shade from a copy carrying the share of scene light (as the shade, 1 less the share, that the
   client light group reads; a mesh without it is in full scene light); the copies replace their originals in the preview scene only."""
   depsgraph = preview.depsgraph()
   copied = []
   for sceneObject in list(preview.scene.collection.objects):
-    if sceneObject.type != "MESH" or not bridgeCaveData.holdsCaves(sceneObject):
+    if sceneObject.type != "MESH":
       continue
-    shares = daylightShares(sceneObject)
+    shares = sceneLightShares(sceneObject)
     if shares is None:
       continue
     mesh = bpy.data.meshes.new_from_object(sceneObject.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)

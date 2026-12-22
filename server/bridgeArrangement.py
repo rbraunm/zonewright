@@ -15,8 +15,6 @@ import bridgeObjects
 import bridgeStructureData
 
 copyKeys = {"name", "location", "rotationDegrees", "scale"}
-patternKinds = ("row", "grid", "ring", "route")
-jitterKeys = {"turnDegrees", "tiltDegrees", "scale", "position"}
 facings = ("out", "in", "along")
 settleLift = 10.0
 # Settling turns a copy at most this many times to find where its tilted footprint rests.
@@ -79,103 +77,6 @@ def placeCopies(source, copies, collection, settle, depth, tiltShare):
     return {"source": source, "copies": [describeCopy(copy) for copy in placed]}
   fromAbove = {copy.name for copy, spec in zip(placed, specs) if spec["fromAbove"]}
   return {"source": source, "copies": settleObjects([copy.name for copy in placed], depth, tiltShare, None, fromAbove)["settled"]}
-
-
-def requirePattern(pattern):
-  if not isinstance(pattern, dict) or len(pattern) != 1 or next(iter(pattern)) not in patternKinds:
-    raise ValueError(f"A pattern is one of {list(patternKinds)}: {{\"row\": {{...}}}} and so on, got {pattern!r}")
-  return next(iter(pattern.items()))
-
-
-def evenlyAlong(points, spacing=None, count=None):
-  """Positions evenly along a polyline (by count, ends included, or every `spacing` from its start) with its direction there."""
-  points = numpy.asarray(points, dtype=numpy.float64)
-  lengths = numpy.linalg.norm(numpy.diff(points, axis=0), axis=1)
-  if (lengths < 1e-6).any():
-    raise ValueError("A row or route has two points at the same place")
-  total = float(lengths.sum())
-  if count is not None:
-    if count < 1:
-      raise ValueError(f"count must be at least 1, got {count}")
-    stations = numpy.linspace(0, total, count) if count > 1 else numpy.array([total / 2])
-  else:
-    if spacing <= 0:
-      raise ValueError(f"spacing must be positive, got {spacing}")
-    stations = numpy.arange(0, total + 1e-9, spacing)
-  starts = numpy.concatenate([[0.0], numpy.cumsum(lengths)])
-  placed = []
-  for station in stations:
-    segment = min(int(numpy.searchsorted(starts, station, side="right")) - 1, len(lengths) - 1)
-    share = (station - starts[segment]) / lengths[segment]
-    direction = (points[segment + 1] - points[segment]) / lengths[segment]
-    placed.append((points[segment] + share * (points[segment + 1] - points[segment]), direction))
-  return placed
-
-
-def faceAngle(direction):
-  """The turn (degrees counterclockwise from above) that points a copy's +X along a plan direction: EQ models face +X."""
-  return math.degrees(math.atan2(direction[1], direction[0]))
-
-
-def patternStations(kind, spec):
-  """Plan positions and, where the pattern decides it, the turn that faces each copy."""
-  if kind == "row":
-    if set(spec) - {"from", "to", "count", "spacing", "facing"} or ("count" in spec) == ("spacing" in spec):
-      raise ValueError(f"A row is {{from, to, count or spacing, facing}}, got {spec!r}")
-    stations = evenlyAlong([spec["from"], spec["to"]], spec.get("spacing"), spec.get("count"))
-    return [(point, faceAngle(direction) if spec.get("facing") == "along" else None) for point, direction in stations]
-  if kind == "route":
-    if set(spec) - {"path", "spacing", "offset", "facing"} or "spacing" not in spec:
-      raise ValueError(f"A route is {{path, spacing, offset, facing}}, got {spec!r}")
-    offset = spec.get("offset", 0.0)
-    stations = evenlyAlong(spec["path"], spec["spacing"])
-    return [(point + offset * numpy.array([direction[1], -direction[0]]), faceAngle(direction) if spec.get("facing") == "along" else None) for point, direction in stations]
-  if kind == "ring":
-    if set(spec) - {"center", "radius", "count", "startDegrees", "facing"} or spec.get("radius", 0) <= 0 or spec.get("count", 0) < 1:
-      raise ValueError(f"A ring is {{center, radius, count, startDegrees, facing}} with a positive radius and count, got {spec!r}")
-    center = numpy.asarray(spec["center"], dtype=numpy.float64)
-    stations = []
-    for index in range(spec["count"]):
-      angle = math.radians(spec.get("startDegrees", 0.0)) + 2 * math.pi * index / spec["count"]
-      outward = numpy.array([math.cos(angle), math.sin(angle)])
-      facing = {"out": outward, "in": -outward, "along": numpy.array([-outward[1], outward[0]])}.get(spec.get("facing"))
-      stations.append((center + spec["radius"] * outward, faceAngle(facing) if facing is not None else None))
-    return stations
-  if set(spec) - {"center", "size", "spacing", "turnDegrees"} or len(spec.get("size", [])) != 2 or len(spec.get("spacing", [])) != 2 or min(spec["spacing"]) <= 0:
-    raise ValueError(f"A grid is {{center, size [across, along], spacing [across, along], turnDegrees}}, got {spec!r}")
-  turn = math.radians(spec.get("turnDegrees", 0.0))
-  across, along = numpy.array([math.cos(turn), math.sin(turn)]), numpy.array([-math.sin(turn), math.cos(turn)])
-  center = numpy.asarray(spec["center"], dtype=numpy.float64)
-  columns = int(spec["size"][0] // spec["spacing"][0]) + 1
-  rows = int(spec["size"][1] // spec["spacing"][1]) + 1
-  return [
-    (center + across * (column - (columns - 1) / 2) * spec["spacing"][0] + along * (row - (rows - 1) / 2) * spec["spacing"][1], None)
-    for row in range(rows) for column in range(columns)
-  ]
-
-
-def generateCopies(source, pattern, jitter, seed, collection, settle, depth, tiltShare):
-  """A set laid out by a pattern with seeded variation, placed as placeCopies places a list, and returned as that list."""
-  kind, spec = requirePattern(pattern)
-  jitter = jitter or {}
-  if set(jitter) - jitterKeys:
-    raise ValueError(f"jitter takes {sorted(jitterKeys)}, got {sorted(jitter)}")
-  for key in ("turnDegrees", "tiltDegrees", "scale"):
-    if key in jitter and (len(jitter[key]) != 2 or jitter[key][0] > jitter[key][1]):
-      raise ValueError(f"jitter {key} is [low, high], got {jitter[key]!r}")
-  if "scale" in jitter and jitter["scale"][0] <= 0:
-    raise ValueError(f"jitter scale must stay positive, got {jitter['scale']!r}")
-  if "tiltDegrees" in jitter and settle and tiltShare > 0:
-    raise ValueError("jitter tiltDegrees and tiltShare both set each copy's tilt (settling with tiltShare replaces it); use one")
-  generator = numpy.random.default_rng(seed)
-  copies = []
-  for point, facing in patternStations(kind, spec):
-    nudge = generator.uniform(-1, 1, 2) * jitter.get("position", 0.0)
-    turn = (facing or 0.0) + (generator.uniform(*jitter["turnDegrees"]) if "turnDegrees" in jitter else 0.0)
-    tilt = [generator.uniform(*jitter["tiltDegrees"]) * generator.choice([-1, 1]) for _ in range(2)] if "tiltDegrees" in jitter else [0.0, 0.0]
-    scale = generator.uniform(*jitter["scale"]) if "scale" in jitter else 1.0
-    copies.append({"location": [float(point[0] + nudge[0]), float(point[1] + nudge[1])] + ([] if settle else [0.0]), "rotationDegrees": [tilt[0], tilt[1], turn], "scale": scale})
-  return placeCopies(source, copies, collection, settle, depth, tiltShare) | {"pattern": kind}
 
 
 def surfacesExcept(names, onto):
@@ -297,6 +198,5 @@ def settleObjects(names, depth, tiltShare, onto, fromAbove=()):
 
 commands = {
   "placeCopies": (placeCopies, True),
-  "generateCopies": (generateCopies, True),
   "settleObjects": (settleObjects, True),
 }

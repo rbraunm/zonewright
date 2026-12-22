@@ -70,27 +70,6 @@ def testJoinObjectsMergesMeshesAndMaterials(stageBlenderServer, tmp_path):
   assert "No object named 'trunk'" in trunkGone
 
 
-def testScatterAvoidsObjectsWithClearance(stageBlenderServer):
-  async def steps(session):
-    await freshScene(session)
-    await session.expectSuccess("createTerrainGrid", {"name": "ground", "size": [200, 200], "spacing": 10, "location": [0, 0, 0]})
-    await session.expectSuccess("createPrimitive", {"kind": "cylinder", "name": "tower", "size": [20, 20, 40], "location": [0, 0, 0], "segments": 16})
-    await session.expectSuccess("createPrimitive", {"kind": "cone", "name": "pine", "size": [4, 4, 10], "location": [0, 0, -500], "segments": 6})
-    scattered = await session.expectSuccess("scatterInRegion", {
-      "sourceObject": "pine", "region": {"circle": {"center": [0, 0], "radius": 50}}, "density": 40, "minimumSpacing": 5,
-      "collection": "grove", "surfaceObjects": ["ground"], "avoidObjects": ["tower"], "avoidClearance": 8, "seed": 2,
-    })
-    summary = await session.expectSuccess("getSceneSummary", {"objectLimit": 500})
-    return scattered, summary
-
-  scattered, summary = stageBlenderServer.session(steps)
-  grove = [sceneObject["location"] for sceneObject in summary["objects"] if "grove" in sceneObject["collections"]]
-  assert scattered["rejected"]["nearAvoidedObject"] > 0
-  assert scattered["placed"] == len(grove)
-  assert scattered["placed"] + scattered["rejected"]["nearAvoidedObject"] == scattered["spacedCandidates"]
-  assert all(math.hypot(x, y) > 10 + 8 - 0.5 for x, y, _ in grove)
-
-
 def testCarveWidensAlongThePathWithRadii(stageBlenderServer):
   readVertices = "result = [list(vertex.co) for vertex in bpy.data.objects['ground'].data.vertices]"
   carve = {"objectName": "ground", "mode": "carve", "path": [[-80, 0, -20], [80, 0, -20]], "strength": 1, "profile": [[0, 0], [1, 30]], "conformRim": False}

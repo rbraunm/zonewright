@@ -494,6 +494,12 @@ class AssetCatalog:
     return {"total": len(matches), "assets": [compactEntry(asset, interpreted) for _, asset, interpreted in matches[:limit]]}
 
 
+def shortList(sources):
+  """The first few sources by name and how many more there are."""
+  names = sorted(sources)
+  return names[:4] + ([f"and {len(names) - 4} more"] if len(names) > 4 else [])
+
+
 def largestAreaShare(asset):
   shares = [facts["uses"]["areaShare"] for facts in asset["sources"].values() if facts.get("uses")]
   return max(shares) if shares else 0.0
@@ -509,22 +515,28 @@ def mainUse(asset):
 
 
 def compactEntry(asset, interpreted):
+  """What picking an asset from a list needs; getAsset gives the rest."""
   measured = asset["measured"]
-  entry = {"id": asset["id"], "kind": asset["kind"], "sources": sorted(asset["sources"])}
+  entry = {"id": asset["id"], "kind": asset["kind"]}
   if interpreted is not None:
-    entry |= {key: interpreted[key] for key in descriptionKeys if interpreted.get(key) not in (None, [], {})}
+    entry |= {key: interpreted[key] for key in ("category", "description", "worldUnitsPerRepeat", "pairsWith") if interpreted.get(key) not in (None, [], {})}
   if asset["kind"] == "texture":
-    roles = {}
-    for facts in asset["sources"].values():
-      for role, count in (facts.get("materials") or {}).get("roles", {}).items():
-        roles[role] = roles.get(role, 0) + count
-    entry |= {key: measured[key] for key in ("format", "colorName", "meanColor", "tiles", "transparentShare", "file") if key in measured}
+    entry |= {key: measured[key] for key in ("colorName", "tiles") if key in measured}
     entry["size"] = f"{measured['width']}x{measured['height']}" if "width" in measured else None
-    entry |= {key: value for key, value in (("mainUse", mainUse(asset)), ("materialRoles", roles)) if value}
+    use = mainUse(asset)
+    if use is None:
+      entry["sources"] = shortList(asset["sources"])
+    else:
+      entry["mainUse"] = {key: use[key] for key in ("source", "areaShare", "unitsPerRepeat")} | {"on": max(use["slopeShares"], key=use["slopeShares"].get)}
   elif asset["kind"] == "model":
-    entry |= {key: measured[key] for key in ("size", "footprint", "origin", "triangles", "collisionShare", "skinned", "dominantColors", "textures", "role", "problem") if key in measured}
+    entry |= {key: measured[key] for key in ("triangles", "problem") if key in measured}
+    if "size" in measured:
+      entry |= {"size": [round(side, 1) for side in measured["size"]], "colors": [color["color"] for color in measured["dominantColors"][:2]]}
+    role = [kind for kind in (measured.get("role") or {}).get("kinds", []) if kind != "scenery"]
+    if role:
+      entry["role"] = role
     entry["placements"] = sum(facts.get("placements", 0) for facts in asset["sources"].values())
-    entry["placedIn"] = sorted(key.split(":", 1)[1] for key, facts in asset["sources"].items() if facts.get("placements"))
+    entry["sources"] = shortList(asset["sources"])
   elif asset["kind"] == "light":
     entry |= {key: measured[key] for key in ("zone", "count", "colors", "radii", "names", "flickerFrames")}
   elif asset["kind"] == "emitter":

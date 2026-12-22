@@ -1151,58 +1151,6 @@ def assessPlot(address):
   }
 
 
-def layOutPlots(street, path, side, kind, size, firstNumber, gap, setback, items, pets, tags, borderFolder, collection):
-  """A row of plots along a street as a starting point: stations along the path a plot's width plus `gap` apart, each plot `setback`
-  from the path on the chosen side (or both), facing the street. Each station's place on each side takes the next address number in
-  order along the street (left before right), whether or not a plot fits there, so an address says where along the street a plot
-  stands and, on both sides, each side keeps its own odd or even numbers. Places where a plot would overlap another or find no ground
-  are skipped and listed with the address they keep free. Adjust each plot afterwards."""
-  housing = requireHousing()
-  if kind not in plotKinds:
-    raise ValueError(f"kind is one of {list(plotKinds)}, got '{kind}'")
-  if side not in ("left", "right", "both"):
-    raise ValueError(f"side is left, right, or both, got '{side}'")
-  if gap < 0 or setback < 0:
-    raise ValueError(f"gap and setback must be at least 0, got {gap} and {setback}")
-  pathArray = numpy.asarray(path, dtype=numpy.float64)
-  if pathArray.ndim != 2 or pathArray.shape[1] != 2 or len(pathArray) < 2:
-    raise ValueError(f"path is at least two [x, y] points, got {path!r}")
-  across, along = requireSize(kind, size)
-  requireTags(tags or [], housing)
-  requireAllowances({"items": housing["pricing"]["defaultItems"][kind] if items is None else items, "pets": housing["pricing"]["defaultPets"][kind] if pets is None else pets})
-  segments = numpy.diff(pathArray, axis=0)
-  lengths = numpy.linalg.norm(segments, axis=1)
-  arc = numpy.concatenate([[0.0], numpy.cumsum(lengths)])
-  places = []
-  for station in numpy.arange(across / 2, arc[-1] - across / 2 + 1e-9, across + gap):
-    segment = min(int(numpy.searchsorted(arc, station, side="right")) - 1, len(segments) - 1)
-    point = pathArray[segment] + segments[segment] * (station - arc[segment]) / lengths[segment]
-    tangent = segments[segment] / lengths[segment]
-    leftward = numpy.array([-tangent[1], tangent[0]])
-    for offset in {"left": [leftward], "right": [-leftward], "both": [leftward, -leftward]}[side]:
-      center = point + offset * (setback + along / 2)
-      places.append((f"{firstNumber + len(places)} {street}", center, math.degrees(math.atan2(-offset[0], -offset[1])) % 360))
-  taken = [address for address, _, _ in places if bpy.data.objects.get(address) is not None]
-  if taken:
-    raise ValueError(f"Addresses {taken} are taken; remove those plots or start from another firstNumber")
-  placed, skipped = [], []
-  for (address, center, facing), (height, levels) in zip(places, seatGround([center for _, center, _ in places])):
-    entry = {"address": address, "center": [round(float(value), 1) for value in center]}
-    overlapping = [plot.name for plot in plotObjects() if overlapDepth(footprintOf(center, facing, (across, along)), footprint(plot)) > 0.01]
-    if height is None:
-      skipped.append(entry | {"reason": "no ground under it"})
-      continue
-    if levels is not None:
-      skipped.append(entry | {"reason": bridgeMeshAccess.describeRockOverGround(entry["center"], levels) + "; place it with placePlot and its height"})
-      continue
-    if overlapping:
-      skipped.append(entry | {"reason": f"overlaps {overlapping}"})
-      continue
-    result = placePlot(address, kind, center.tolist(), facing, [across, along], height, items, pets, tags, None, borderFolder, collection)
-    placed.append({key: result[key] for key in ("address", "center", "facingDegrees", "pricePlatinum")})
-  return {"street": street, "placed": placed, "skipped": skipped, "housing": housing["role"]}
-
-
 # Export
 
 def serverPoint(point):
@@ -1270,5 +1218,4 @@ commands = {
   "removeApartment": (removeApartment, True),
   "gradePlot": (gradePlot, True),
   "assessPlot": (assessPlot, False),
-  "layOutPlots": (layOutPlots, True),
 }

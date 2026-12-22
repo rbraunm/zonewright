@@ -30,6 +30,19 @@ async def flatGround(session, tmp_path):
   await session.expectSuccess("projectUVs", {"objectName": "ground", "method": "planar", "worldUnitsPerRepeat": 64, "direction": [0, 0, 1]})
 
 
+# Plots 169.1 across and 170.1 along, 20 apart and 20 off both sides of a street along x, each facing it.
+mainStreet = [
+  ("101 Main Street", [-215.45, 105.05], 180), ("102 Main Street", [-215.45, -105.05], 0),
+  ("103 Main Street", [-26.35, 105.05], 180), ("104 Main Street", [-26.35, -105.05], 0),
+  ("105 Main Street", [162.75, 105.05], 180), ("106 Main Street", [162.75, -105.05], 0),
+]
+
+
+async def placePlots(session, plots):
+  for address, center, facing in plots:
+    await session.expectSuccess("placePlot", {"address": address, "center": center, "facingDegrees": facing})
+
+
 def testHousingStartsWithTheZonesDecision(stageBlenderServer, tmp_path):
   async def steps(session):
     await freshScene(session)
@@ -164,7 +177,7 @@ def testStreetOfPlotsExportsTheZonesHousingFile(stageBlenderServer, tmp_path):
     await freshScene(session)
     await flatGround(session, tmp_path)
     await session.expectSuccess("setZoneHousing", decision)
-    laid = await session.expectSuccess("layOutPlots", {"street": "Main Street", "path": [[-300, 0], [300, 0]], "side": "both"})
+    await placePlots(session, mainStreet)
     await session.expectSuccess("saveFile", {"path": str(tmp_path / "teststreet.blend")})
     exported = await session.expectSuccess("exportZone", {"path": str(archivePath), "purpose": "test"})
     housingFile = json.loads((tmp_path / "teststreet_housing.json").read_text())
@@ -172,24 +185,19 @@ def testStreetOfPlotsExportsTheZonesHousingFile(stageBlenderServer, tmp_path):
     await session.expectSuccess("placePlot", {"address": "200 Main Street", "center": [-200, 100], "facingDegrees": 0})
     await session.expectSuccess("saveFile", {})
     overlapped = await session.expectError("exportZone", {"path": str(archivePath), "purpose": "test"})
-    for plot in ["200 Main Street"] + [entry["address"] for entry in laid["placed"]]:
+    for plot in ["200 Main Street"] + [address for address, _, _ in mainStreet]:
       await session.expectSuccess("removePlot", {"address": plot})
     await session.expectSuccess("setZoneHousing", {"role": "none"})
     await session.expectSuccess("saveFile", {})
     noHousing = await session.expectSuccess("exportZone", {"path": str(archivePath), "purpose": "test"})
-    return laid, exported, housingFile, assets, overlapped, noHousing
+    return exported, housingFile, assets, overlapped, noHousing
 
-  laid, exported, housingFile, assets, overlapped, noHousing = stageBlenderServer.session(steps)
-  # Stations a plot's width plus 20 apart along the 600-unit street, left before right at each, each 20 off the street facing it.
-  assert [entry["address"] for entry in laid["placed"]] == [f"{number} Main Street" for number in range(101, 107)] and laid["skipped"] == []
-  left, right = laid["placed"][0], laid["placed"][1]
-  assert numpy.allclose(left["center"][:2], [-300 + 169.1 / 2, 20 + 170.1 / 2]) and left["facingDegrees"] == 180
-  assert numpy.allclose(right["center"][:2], [-300 + 169.1 / 2, -20 - 170.1 / 2]) and right["facingDegrees"] == 0
+  exported, housingFile, assets, overlapped, noHousing = stageBlenderServer.session(steps)
   assert exported["housing"] == {"role": "featured", "plots": 6, "apartments": 0, "file": str(tmp_path / "teststreet_housing.json"), "assetList": str(tmp_path / "teststreet_assets.txt")}
   plots = {plot["address"]: plot for plot in housingFile["plots"]}
   first = plots["101 Main Street"]
   # The server's axes swap the zone's x and y; facing south (the street) the border's heading is 128 (EQ +x, zone +Y), opening away.
-  assert first["center"] == [round(left["center"][1], 3), round(left["center"][0], 3), 0.0] and first["heading"] == 128
+  assert first["center"] == [105.05, -215.45, 0.0] and first["heading"] == 128
   assert plots["102 Main Street"]["heading"] == 384 and first["kind"] == "plot" and first["pricePlatinum"] == 84 and first["capacity"] == 105 and first["pets"] == 5
   doors = {door["door"]: door for door in housingFile["doors"]}
   assert doors[first["door"]]["name"] == "OBP_LOTSQUARE" and doors[first["door"]]["openType"] == 160 and doors[first["door"]]["size"] == 100
@@ -226,8 +234,7 @@ async def slopedPlots(session, plots):
   await session.expectSuccess("createTerrainGrid", {"name": "ground", "size": [600, 600], "spacing": 8, "location": [0, 0, 0], "collection": "terrain"})
   await session.expectSuccess("runPython", {"code": "mesh = bpy.data.objects['ground'].data\nfor vertex in mesh.vertices:\n  vertex.co.z = 0.18 * vertex.co.y\nmesh.update()"})
   await session.expectSuccess("setZoneHousing", decision)
-  for address, center, facing in plots:
-    await session.expectSuccess("placePlot", {"address": address, "center": center, "facingDegrees": facing})
+  await placePlots(session, plots)
 
 
 async def groundVertices(session):
@@ -501,28 +508,6 @@ def testAPlanMarksPlotEntrancesAndKeepsSpotHeightsOffTheirAddresses(stageBlender
   # that dot is drawn, as the next crossing's is.
   assert near(at(0, 0), (0, 0, 0), 40).any() and near(at(100, 100), (0, 0, 0), 40).any()
   assert near(pixels[405 - 60:405 + 60, 720 - 120:720 + 120], (150, 90, 20), 40).sum() > 30
-
-
-def testLayOutPlotsNumbersEveryPlaceAlongTheStreet(stageBlenderServer, tmp_path):
-  street = {"street": "Hill Road", "path": [[-360, 0], [0, 0], [300, 120]], "side": "both"}
-
-  async def steps(session):
-    await freshScene(session)
-    await flatGround(session, tmp_path)
-    await session.expectSuccess("setZoneHousing", decision)
-    laid = await session.expectSuccess("layOutPlots", street)
-    again = await session.expectError("layOutPlots", street)
-    haunted = await session.expectError("layOutPlots", {"street": "Low Road", "path": [[-300, -300], [300, -300]], "side": "left", "features": ["haunted"]})
-    housing = await session.expectSuccess("getHousing", {})
-    return laid, again, haunted, housing
-
-  laid, again, haunted, housing = stageBlenderServer.session(steps)
-  # On the inside of the bend the fifth place would overlap 103: it is skipped and its number left free, so each side keeps its own
-  # odd or even numbers.
-  assert [entry["address"] for entry in laid["placed"]] == ["101 Hill Road", "102 Hill Road", "103 Hill Road", "104 Hill Road", "106 Hill Road"]
-  assert laid["skipped"] == [{"address": "105 Hill Road", "center": [56.4, 135.7], "reason": "overlaps ['103 Hill Road']"}]
-  assert "Addresses ['101 Hill Road', '102 Hill Road', '103 Hill Road', '104 Hill Road', '106 Hill Road'] are taken" in again
-  assert "Features ['haunted'] are not in the zone's pricing" in haunted and not any(plot["address"].endswith("Low Road") for plot in housing["plots"])
 
 
 # The stored decision of a zone made before apartments were priced: its pricing without the apartment rules.

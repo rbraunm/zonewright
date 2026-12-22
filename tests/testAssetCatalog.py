@@ -52,7 +52,8 @@ def testSurveyMeasuresAZonesTexturesLightsAndEmittersAndCachesThem(stageServer):
   used = [entry["mainUse"]["areaShare"] for entry in textures["assets"] if "mainUse" in entry]
   assert abs(sum(used) - 1) < 0.002 and used == sorted(used, reverse=True)
   top = textures["assets"][0]
-  assert surveyed["mostUsedTextures"][0]["id"] == top["id"] and Path(top["file"]).is_file()
+  topFile = Path(server.callToolExpectingSuccess("getAsset", {"id": top["id"]})[0]["measured"]["file"])
+  assert surveyed["mostUsedTextures"][0]["id"] == top["id"] and topFile.is_file()
   assert 0 < tiling["total"] < textures["total"] and all(entry["tiles"] for entry in tiling["assets"])
   # The kept measurement names no machine path and identifies its files by content; the images it lacks are extracted again unchanged.
   kept = measured[0].read_text(encoding="utf-8")
@@ -60,7 +61,7 @@ def testSurveyMeasuresAZonesTexturesLightsAndEmittersAndCachesThem(stageServer):
   assert all(len(digest) == 64 for digest in json.loads(kept)["fileHashes"].values())
   shutil.rmtree(server.toolingRoot / "catalog" / "textures")
   server.callToolExpectingSuccess("surveyAssets", {"zones": [classicZone]})
-  assert Path(top["file"]).is_file() and measured[0].read_text(encoding="utf-8") == kept
+  assert topFile.is_file() and measured[0].read_text(encoding="utf-8") == kept
 
 
 def testManyZonesAreSurveyedInParallelAndOneTheClientLacksIsReported(stageServer):
