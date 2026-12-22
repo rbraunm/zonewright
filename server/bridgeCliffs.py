@@ -439,7 +439,8 @@ def buildFace(definition, ground):
   plots = [corners for corners in (bridgeHousing.footprint(plot, 4.0) for plot in bridgeHousing.plotObjects()) if near(corners)]
   clear = numpy.array([wayDistance(ways, plan[index] + normal[index] * stand[index], bottom, top) for index in range(len(marks))]) - wayMargin
   if not loop:
-    floors = [wall.heightUnder(*(plan[index] + normal[index] * (stand[index] - 12)), bottom + 60, 1e5) for index in range(len(marks))]
+    # Looked for from the sky: on a sloping wall the line may stand higher than the bottom, and a look from there starts in the ground.
+    floors = [wall.heightUnder(*(plan[index] + normal[index] * (stand[index] - 12)), skyHeight, 1e5) for index in range(len(marks))]
     bare = numpy.array([floor is None or floor < bottom - deepestFloor for floor in floors])
     if bare.any():
       clear = numpy.minimum(clear, numpy.abs(marks[:, None] - marks[bare][None]).min(axis=1) - 1.0)
@@ -513,6 +514,8 @@ def buildFace(definition, ground):
     flat = numpy.vstack([flat, [*flat[rim[:-1], :2].mean(axis=0), float(numpy.median(flat[rim[:-1], 2])) + 3]])
     faces += [(first, second, summit) for first, second in zip(rim, rim[1:])]
     bedOfFace += ["crest"] * (len(rim) - 1)
+  if not faces:
+    raise ValueError("Nothing of the cliff is left: along its whole line the ground is far under its bottom, or a way runs through")
   # Faces look out of the rock, toward the line.
   a, b, c = (flat[numpy.array(faces)[:, corner]] for corner in range(3))
   outward = -(normal[numpy.minimum(numpy.array(faces)[:, 0] // vertexCount, len(marks) - 1)])

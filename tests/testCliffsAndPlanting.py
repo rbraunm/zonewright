@@ -176,9 +176,11 @@ ground.data.update()
     await session.expectSuccess("runPython", {"code": pit})
     built = await session.expectSuccess("buildCliff", cliff | {"path": [[-300, 25], [300, 25]], "side": "left"})
     mesh = (await session.expectSuccess("runPython", {"code": "objectName = 'cliff'" + readMesh}))["result"]
-    return built, mesh
+    floorless = await session.expectError("buildCliff", cliff | {"name": "floating", "path": [[70, 25], [135, 25]], "side": "left"})
+    return built, mesh, floorless
 
-  built, mesh = stageBlenderServer.session(steps)
+  built, mesh, floorless = stageBlenderServer.session(steps)
+  assert "Nothing of the cliff is left" in floorless
   highest = lambda low, high: max((z for x, _, z in mesh["vertices"] if low < x < high), default=None)
   assert built["openedForWays"] > 0 and not [face for face in mesh["faces"] if 70 < face["center"][0] < 130]
   assert highest(-200, -50) > 80 and highest(-300, -288) < 60 and min(z for _, _, z in mesh["vertices"]) > -180
@@ -214,3 +216,27 @@ result = {kind: sorted([round(value, 2) for value in member.location] for member
   assert standing["LIGHT"] == [[x, y, 10.0] for x, y, _ in standing["MESH"]] and standing["EMPTY"] == [[x, y, 11.0] for x, y, _ in standing["MESH"]]
   assert again["replaced"] is True and again["placed"] == 7 and after["LIGHT"] == [] and {y for _, y, _ in after["MESH"]} == {-87.0}
   assert "No graded route 'Main Street'" in noRoute
+
+
+def testCliffStandsOnASlopeWhoseLineLiesOverItsBottom(stageBlenderServer, tmp_path):
+  # A long bank, 200 up over 160, whose foot line is traced 90 over the bottom the cliff is given.
+  bank = """
+ground = bpy.data.objects["ground"]
+for vertex in ground.data.vertices:
+  vertex.co.z = 200 * min(max((vertex.co.y + 60) / 160, 0), 1)
+ground.data.update()
+"""
+
+  async def steps(session):
+    await stepScene(session, tmp_path)
+    await session.expectSuccess("runPython", {"code": bank})
+    built = await session.expectSuccess("buildCliff", cliff | {"path": {"level": 90, "from": [-300, 10], "to": [300, 10]}, "top": 200})
+    mesh = (await session.expectSuccess("runPython", {"code": "objectName = 'cliff'" + readMesh}))["result"]
+    return built, mesh
+
+  built, mesh = stageBlenderServer.session(steps)
+  middle = [vertex for vertex in mesh["vertices"] if abs(vertex[0]) < 200]
+  assert built["openedForWays"] == 0 and max(z for _, _, z in middle) > 120
+  # It steps back with the bank: its top stands well behind its foot, never a sheer face hung out over the slope.
+  tops, feet = ([y for _, y, z in middle if z > 120], [y for _, y, z in middle if z < 60])
+  assert min(tops) > min(feet) + 15
