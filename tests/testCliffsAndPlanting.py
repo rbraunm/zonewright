@@ -161,6 +161,21 @@ def testButteStandsFreeWithItsRockOutwardAndItsTopClosed(stageBlenderServer, tmp
   assert "at least three" in short
 
 
+def testPlantingKeepsATreesBranchesOffAWay(stageBlenderServer, tmp_path):
+  async def steps(session):
+    await stepScene(session, tmp_path)
+    await session.expectSuccess("createRegion", {"name": "floor", "outline": [[-380, -180], [380, -180], [380, 20], [-380, 20]], "bottom": -20, "top": 200, "intent": "a road", "access": "play"})
+    await session.expectSuccess("addShapingPass", {"objectName": "ground", "name": "forms"})
+    await session.expectSuccess("gradeRoute", {"objectName": "ground", "name": "road", "points": [[-390, -80, 0], [390, -80, 0]], "width": 20})
+    await session.expectSuccess("createPrimitive", {"kind": "cube", "name": "tree", "size": [40, 40, 30], "location": [0, 0, 500], "collection": "sources"})
+    await session.expectSuccess("plantRegions", {"name": "grove", "regions": ["floor"], "palette": [{"source": "tree", "per10k": 6, "scale": [1, 1], "apart": 0.2}]})
+    return (await session.expectSuccess("runPython", {"code": "result = [owner.location.y for owner in bpy.data.collections['grove'].objects]"}))["result"]
+
+  planted = stageBlenderServer.session(steps)
+  # The road is 10 to each side of y -80, with 4 beside it and 16 for a tree 40 wide.
+  assert len(planted) > 15 and min(abs(y + 80) for y in planted) >= 30
+
+
 def testCliffComesDownAtItsEndsAndLeavesAStretchWithoutAFloor(stageBlenderServer, tmp_path):
   # A pit 200 deep in the floor before the wall, from x 60 to 140.
   pit = """

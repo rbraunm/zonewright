@@ -89,14 +89,15 @@ class Kept:
     self.low = numpy.array([low for low, _ in self.standing]).reshape(-1, 3)
     self.high = numpy.array([high for _, high in self.standing]).reshape(-1, 3)
 
-  def holds(self, x, y, z):
+  def holds(self, x, y, z, size):
+    """Whether a thing `size` wide at a point would stand on a plot, in what stands there, or over a way with its trunk or its branches."""
     if any(bridgeSweep.insideOutline(x, y, plot) for plot in self.plots):
       return True
     point = numpy.array([x, y])
     for points, half in self.ways:
       starts, runs = points[:-1], numpy.diff(points, axis=0)
       along = numpy.clip(((point - starts) * runs).sum(axis=1) / numpy.maximum((runs * runs).sum(axis=1), 1e-9), 0, 1)
-      if numpy.linalg.norm(starts + runs * along[:, None] - point, axis=1).min() < half:
+      if numpy.linalg.norm(starts + runs * along[:, None] - point, axis=1).min() < half + 0.4 * size:
         return True
     at = numpy.array([x, y, z])
     return bool(len(self.low) and ((self.low <= at) & (at <= self.high)).all(axis=1).any())
@@ -237,7 +238,7 @@ def plant(name, given):
           depth = bridgeMeshAccess.waterDepthAt(swim, surfaces, ground)
           factor = generator.uniform(*entry["scale"])
           size = width * factor
-          if depth is not None and depth > 0.2 or kept.holds(x, y, ground.z + 1) or notOn and terrain.materialAt(ground) in notOn:
+          if depth is not None and depth > 0.2 or kept.holds(x, y, ground.z + 1, size) or notOn and terrain.materialAt(ground) in notOn:
             continue
           cell = (int(x // cellSide), int(y // cellSide))
           reachCells = int((size + 60) * entry["apart"] // cellSide) + 1
