@@ -75,6 +75,8 @@ heightsWithoutParkedProperty = "zonewrightHeightsWithoutParked"
 # (whether players pass through it is its file's flags) and the whole liquid it was made from, the mesh its zone file put it on among it
 # (clientLiquidKeyProperty).
 passableProperty = "zonewrightPassable"
+# A front of buildings built against rock (bridgeFrontages), with what it was built from.
+frontageProperty = "zonewrightFrontage"
 passableAttribute = "zonewrightPassable"
 cutoutProperty = "zonewrightCutout"
 liquidProperty = "zonewrightLiquid"

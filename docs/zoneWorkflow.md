@@ -22,7 +22,7 @@ Building by looking at what one is building converges on one corner: the part be
 
 A pass has one goal a player would see from across the region, and works at the largest scale that is still wrong: the shape of the land before its rock, the rock before its color, the color before what grows on it, that before props. A fix to a prop waits while a wall is flat. Nits found on the way are written down, not worked.
 
-Reach for the biggest hand first. `buildCliff` dresses a thousand units of wall, `plantRegions` whole regions, `setMaterialTexture` a material everywhere it lies, `bakeShade` all the ground, each in one call; the brushes (`sculptAtPoint`, `paintSurface`, `placeObject`) are for what those cannot decide, and come after.
+Reach for the biggest hand first. `buildCliff` dresses a thousand units of wall, `buildFrontage` a street of homes or a hall along its foot, `plantRegions` whole regions, `setMaterialTexture` a material everywhere it lies, `bakeShade` all the ground, each in one call; the brushes (`sculptAtPoint`, `paintSurface`, `placeObject`) are for what those cannot decide, and come after.
 
 ## Passes
 

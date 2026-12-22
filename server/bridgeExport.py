@@ -385,7 +385,7 @@ def collectZoneExport(outputFolder, zoneName):
 
   shipped, _ = exportedObjects()
   regions = bridgeSwim.swimRegions() + bridgeBoundaries.zoneLineRegions()
-  terrainParts, terrainShares, models, placements, lights, emitters, clientModels = [], [], {}, [], [], [], []
+  terrainParts, terrainShares, terrainGlow, models, placements, lights, emitters, clientModels = [], [], [], {}, [], [], [], []
   for sceneObject, role in shipped:
     if role == "clientModel":
       clientModels.append({"object": sceneObject.name, "kind": sceneObject[bridgeMeshAccess.clientContentProperty], "model": clientModelOf(sceneObject), "row": clientRowOf(sceneObject)} | placementTransform(sceneObject))
@@ -401,10 +401,13 @@ def collectZoneExport(outputFolder, zoneName):
       shares = bridgeCaveLight.sceneLightShares(sceneObject)
       terrainParts.append(part)
       terrainShares.append(numpy.ones(len(part["positions"])) if shares is None else shares[part["sourceVertices"]])
+      glow = bridgeCaveLight.bakedGlow(sceneObject)
+      terrainGlow.append(numpy.zeros((len(part["positions"]), 3)) if glow is None else glow[part["sourceVertices"]])
       continue
     if role == "boundary":
       terrainParts.append(bridgeBoundaries.boundaryArrays(sceneObject, depsgraph))
       terrainShares.append(numpy.ones(len(terrainParts[-1]["positions"])))
+      terrainGlow.append(numpy.zeros((len(terrainParts[-1]["positions"]), 3)))
       continue
     key = modelKey(sceneObject, role)
     if key not in models and role == "mesh":
@@ -426,10 +429,10 @@ def collectZoneExport(outputFolder, zoneName):
   terrain = mergeArrays(terrainParts)
   for field in ("positions", "normals", "uvs", "triangles", "passable"):
     arrays[f"terrain_{field}"] = terrain[field]
-  shares = numpy.concatenate(terrainShares)
-  daylit = bool((shares < 1).any())
-  if daylit:
-    arrays["terrain_shares"] = shares
+  shares, glow = numpy.concatenate(terrainShares), numpy.concatenate(terrainGlow)
+  bakedLight = bool((shares < 1).any() or (glow > 0).any())
+  if bakedLight:
+    arrays["terrain_shares"], arrays["terrain_glow"] = shares, glow
   os.makedirs(outputFolder, exist_ok=True)
   numpy.savez(os.path.join(outputFolder, modelArraysFileName), **arrays)
   counts = {}
@@ -443,7 +446,7 @@ def collectZoneExport(outputFolder, zoneName):
     })
   return {
     "zone": zoneName, "arrays": os.path.join(outputFolder, modelArraysFileName),
-    "terrain": {"file": f"ter_{zoneName}.ter", "materials": [exportedNames[name] for name in terrain["materials"]], "arrays": "terrain", "daylight": daylit},
+    "terrain": {"file": f"ter_{zoneName}.ter", "materials": [exportedNames[name] for name in terrain["materials"]], "arrays": "terrain", "bakedLight": bakedLight},
     "models": modelList, "materials": [materialRecord(material) | {"name": exportedNames[name]} for name, material in materials.items()],
     "placements": placementList, "lights": lights, "emitters": emitters,
     "regions": regions, "housing": bridgeHousing.collectHousing(), "clientModels": clientModels,

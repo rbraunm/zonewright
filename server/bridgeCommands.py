@@ -16,6 +16,7 @@ import bridgeDressing
 import bridgeEntries
 import bridgeEnvironment
 import bridgeExportChecks
+import bridgeFrontages
 import bridgeGrading
 import bridgeHousing
 import bridgeKits
@@ -405,7 +406,7 @@ commands = {
   "pick": (pick, False),
   "renderPasses": (renderPasses, False),
   "renderModelThumbnails": (bridgeViews.renderModelThumbnails, False),
-} | bridgeObjects.commands | bridgeSplit.commands | bridgeShaping.commands | bridgeSurfacing.commands | bridgeDressing.commands | bridgeModels.commands | bridgeExportChecks.commands | bridgePasses.commands | bridgeEnvironment.commands | bridgeReview.commands | bridgeReviewGuides.commands | bridgeAuthoring.commands | bridgeWater.commands | bridgeHousing.commands | bridgeGrading.commands | bridgeSketch.commands | bridgeSwim.commands | bridgeArrangement.commands | bridgeBoundaries.commands | bridgeCaves.commands | bridgeKits.commands | bridgeStructures.commands | bridgePrefabs.commands | bridgeEntries.commands | bridgeLane.commands | bridgeModelViews.commands | bridgeCliffs.commands | bridgePlanting.commands | bridgeShade.commands | bridgeStreets.commands
+} | bridgeObjects.commands | bridgeSplit.commands | bridgeShaping.commands | bridgeSurfacing.commands | bridgeDressing.commands | bridgeModels.commands | bridgeExportChecks.commands | bridgePasses.commands | bridgeEnvironment.commands | bridgeReview.commands | bridgeReviewGuides.commands | bridgeAuthoring.commands | bridgeWater.commands | bridgeHousing.commands | bridgeGrading.commands | bridgeSketch.commands | bridgeSwim.commands | bridgeArrangement.commands | bridgeBoundaries.commands | bridgeCaves.commands | bridgeKits.commands | bridgeStructures.commands | bridgePrefabs.commands | bridgeEntries.commands | bridgeLane.commands | bridgeModelViews.commands | bridgeCliffs.commands | bridgeFrontages.commands | bridgePlanting.commands | bridgeShade.commands | bridgeStreets.commands
 
 
 def dispatch(command, arguments):

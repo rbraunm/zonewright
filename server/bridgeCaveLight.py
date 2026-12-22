@@ -1,4 +1,4 @@
-"""Light in caves. The share of scene light each cave's lining takes (its runs' daylight, eased along them as their widths are) is worked
+"""Light in caves, and the light a terrain carries baked. The share of scene light each cave's lining takes (its runs' daylight, eased along them as their widths are) is worked
 out where it is used and never stored on the mesh: a client-shaded preview draws a terrain holding daylit caves from a copy carrying it
 as the share of scene light its lining takes, and export writes it as the terrain placement's baked light (alpha the share). Point
 lights anchored on a cave's lining (placeLights onCave) keep their anchor and are placed again whenever their cave is cut again. Runs
@@ -24,6 +24,8 @@ anchorSides = ("left", "right", "ceiling")
 previewCopySuffix = "Daylit"
 # The shade bridgeShade bakes, each vertex's share of scene light; its caves' daylight multiplies it.
 shadeAttribute = "zonewrightShade"
+# The light bridgeShade bakes round lamps and lit openings, as a color per vertex.
+glowAttribute = "zonewrightGlow"
 # A run's section is measured against lining vertices at its middles (half its height over its floor) sampled this often along it.
 sampleSpacing = 2.0
 
@@ -75,6 +77,16 @@ def sceneLightShares(sceneObject):
   return baked.astype(numpy.float64) * (1.0 if daylight is None else daylight)
 
 
+def bakedGlow(sceneObject):
+  """Each vertex's baked light as red, green, and blue, or None for a mesh without any."""
+  attribute = sceneObject.data.attributes.get(glowAttribute)
+  if attribute is None:
+    return None
+  colors = numpy.empty(len(sceneObject.data.vertices) * 4, dtype=numpy.float32)
+  attribute.data.foreach_get("color", colors)
+  return colors.reshape(-1, 4)[:, :3].astype(numpy.float64)
+
+
 def sectionGaps(line, points):
   """How far each point stands outside a run's section (its floor, walls, and top at its middle nearest the point, every sampleSpacing
   along it), 0 inside it; and that middle's distance along the run. A lining vertex lies on its own run's section, give or take the
@@ -93,19 +105,25 @@ def sectionGaps(line, points):
 
 
 def applyDaylight(preview):
-  """Draw each terrain holding daylit caves or baked shade from a copy carrying the share of scene light (as the shade, 1 less the share, that the
-  client light group reads; a mesh without it is in full scene light); the copies replace their originals in the preview scene only."""
+  """Draw each terrain holding daylit caves, baked shade or baked light from a copy carrying the share of scene light (as the shade, 1 less
+  the share, that the client light group reads; a mesh without it is in full scene light) and the baked light; the copies replace their
+  originals in the preview scene only."""
   depsgraph = preview.depsgraph()
   copied = []
   for sceneObject in list(preview.scene.collection.objects):
     if sceneObject.type != "MESH":
       continue
     shares = sceneLightShares(sceneObject)
-    if shares is None:
+    glow = bakedGlow(sceneObject)
+    if shares is None and glow is None:
       continue
     mesh = bpy.data.meshes.new_from_object(sceneObject.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
     mesh.name = f"{sceneObject.name}{previewCopySuffix}"
-    mesh.attributes.new(bridgeClientLight.caveShadeAttribute, "FLOAT", "POINT").data.foreach_set("value", (1.0 - shares).astype(numpy.float32))
+    if shares is not None:
+      mesh.attributes.new(bridgeClientLight.caveShadeAttribute, "FLOAT", "POINT").data.foreach_set("value", (1.0 - shares).astype(numpy.float32))
+    if glow is not None:
+      colors = numpy.column_stack([glow, numpy.ones(len(glow))]).astype(numpy.float32)
+      mesh.attributes.new(bridgeClientLight.bakedGlowAttribute, "FLOAT_COLOR", "POINT").data.foreach_set("color", colors.ravel())
     copy = bpy.data.objects.new(f"{sceneObject.name}{previewCopySuffix}", mesh)
     copy.matrix_world = sceneObject.matrix_world.copy()
     for key in sceneObject.keys():

@@ -1928,7 +1928,7 @@ async def checkExport(context: Context, path: str, purpose: str):
   " OBP_GUILDSQUARE, open type 160, in the server's axes and EQ heading), its apartments (address, threshold and the door's heading in"
   " the server's axes, the interior zone the door leads into, the threshold's width and depth, price, upkeep, item capacity, pets,"
   " features), and, when it has plots, <zone>_assets.txt naming stonesquare.eqg, which holds the border models. Lists an earlier export left that this scene no longer has are removed. Baked light is written only for the terrain"
-  " placement where caves set daylight (ter_<zone>.lit: no color, each vertex's share of scene light as alpha; terrainBakedLight names"
+  " placement where caves set daylight or bakeShade baked it (ter_<zone>.lit: each vertex's baked light, its share of scene light as alpha; terrainBakedLight names"
   " it); placed models carry none." + exportChecksHelp
 ))
 async def exportZone(context: Context, path: str, purpose: str):
@@ -2575,7 +2575,7 @@ async def furnishWay(
 @guardedTool()
 async def bakeShade(context: Context, strength: float = 0.75, reach: float = 240.0, rays: int = 20, floor: float = 0.18):
   """Bake into the terrain how much open sky each point of it sees, so cracks, wall feet, gullies and overhangs draw darker than open faces,
-  in previews and in the exported zone (as baked light, the client's own way). The client lights a vertex by its normal alone; without
+  in previews and in the exported zone (as baked light, the client's own way), and the warm light of buildFrontage's openings round them. The client lights a vertex by its normal alone; without
   this every fold of rock is as bright as the next. strength 0 to 1 is how dark a shut-in point gets (0 removes the bake), reach how far
   off rock still shades, floor the least light left. Bake again after shaping ground or building cliffs: what is there stays as it was."""
   baked = (await callBridge(context, "bakeShade", {"strength": strength, "reach": reach, "rays": rays, "floor": floor}))["meshes"]
@@ -2584,10 +2584,38 @@ async def bakeShade(context: Context, strength: float = 0.75, reach: float = 240
 
 
 @guardedTool()
+async def buildFrontage(
+  context: Context, name: str, path: list[list[float]] | None = None, floor: float | None = None, facing: str | None = None,
+  storeys: list[dict] | None = None, materials: dict | None = None, like: str | None = None, depth: float | None = None,
+  apron: float | None = None, steps: int | None = None, foot: float | None = None, worldUnitsPerRepeat: float | None = None,
+  light: dict | None = None,
+):
+  """Build a front of buildings against rock (a cliff village, a hall carved in a wall, a market arcade), its openings lit, along the line
+  path [[x, y], ...] of its ground storey's face, its floor at height `floor`, facing "left" or "right" of the line as drawn. storeys,
+  from the ground up, are each {"bays": [...]} with any of {"height": 28, "setBack": 22 (behind the storey below, whose roof it leaves
+  as a terrace), "parapet": 4, "beams": false (a row of beam ends), "cornice": true}. bays, along the line, are kinds or {"kind", ...}
+  changing any of "width", "opening" [width, height], "sill", "recess", "panel" (door, window or null), "lit", "out" (how far the bay
+  stands forward), "rise" (how far over its storey), "wall" (a wall material of its own, so a row reads as houses): arch (a deep lit niche), arcade (neighbours share a covered walk; panel puts a door
+  or window on its back wall), door, window, twin (two windows), grand (a hall's mouth, 38 by 44), stairs (a flight back into the mass up
+  to the terrace; leave a gap over it in the storey above), wall, gap (nothing built). Widths stretch to fill the line. Compose
+  it: vary bays, step storeys back unevenly with gaps, let a bay stand out or rise. depth 60 is how far the mass runs back; apron a paved
+  ledge that wide before it with `steps` steps down; foot how far it goes into the ground. materials names wall, trim, roof, inner,
+  door, window, wood and floor; `like` takes everything but the line, floor and facing from another front. light {"color", "radius",
+  "strength"}. It is terrain: players walk in it and on it. rockInOpenings lists the openings the land still runs into: stand the line
+  farther out, or build the cliff behind again (buildCliff by its name), which goes back round the front and hangs over it. Its light
+  is baked: bakeShade after, for the ground round it. Named again, it is built again with what is given changed."""
+  given = {
+    "path": path, "floor": floor, "facing": facing, "storeys": storeys, "materials": materials, "like": like, "depth": depth, "apron": apron,
+    "steps": steps, "foot": foot, "worldUnitsPerRepeat": worldUnitsPerRepeat, "light": light,
+  }
+  return await callBridge(context, "buildFrontage", {"name": name, "given": {key: value for key, value in given.items() if value is not None}})
+
+
+@guardedTool()
 async def getRockAndPlanting(context: Context):
-  """The cliffs (buildCliff) and plantings (plantRegions) of the open file, each with everything it was built from, to change and build
-  again under its name."""
-  return (await callBridge(context, "getCliffs", {})) | (await callBridge(context, "getPlantings", {}))
+  """The cliffs (buildCliff), fronts of buildings (buildFrontage) and plantings (plantRegions) of the open file, each with everything it
+  was built from, to change and build again under its name."""
+  return (await callBridge(context, "getCliffs", {})) | (await callBridge(context, "getFrontages", {})) | (await callBridge(context, "getPlantings", {}))
 
 
 @guardedTool()
@@ -2940,7 +2968,7 @@ async def regradeTerrain(context: Context, objectName: str):
   " lining takes, eased between points as the widths are, set from what the mouth lets in (1 at the mouth, half thirty in, 0 past the"
   " first bend): the client's EQG caves take none at all and are lit by lamps. It is never stored on the mesh but worked out where it is"
   " used: client-shaded views draw it as the terrain's baked share of scene light (the ground, the pieces at the mouth, and runs without"
-  " daylight keep 1), and exportZone writes it as the terrain placement's baked light (ter_<zone>.lit: no color, the share as alpha),"
+  " daylight keep 1), and exportZone writes it as the terrain placement's baked light (ter_<zone>.lit: the share as alpha),"
   " listed to confirm until a test load shows the client takes it on a terrain placement. Light the cave with LIB_ lamps anchored on its"
   " lining (placeLights onCave). A bend turns on an arc the width in radius (less where the points are"
   " close). `breakup` {featureSize, amplitude, seed} moves the walls and vault along their outward directions by noise, the floor kept"

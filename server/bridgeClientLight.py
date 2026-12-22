@@ -10,11 +10,13 @@ import bridgeMeshAccess
 
 groupName = "eqClientLight"
 # Raised whenever buildGroup changes, so a group saved in an older .blend is rebuilt in place.
-groupVersion = 14
+groupVersion = 15
 bakedAttribute = "eqColor"
 # The share of scene light a cave's lining does not take (1 less its daylight), which a preview puts on the copy it draws a terrain
 # holding daylit caves from (bridgeCaveLight); a surface without it reads none, and so takes its full share.
 caveShadeAttribute = "eqCaveShade"
+# The light an authored terrain carries baked (bridgeShade), which the same copy holds; a surface without it reads none.
+bakedGlowAttribute = "eqBakedGlow"
 normalAttribute = "eqNormal"
 tintAttribute = "eqTint"
 # The point lights' light per corner, which a preview puts on the copies it draws lit meshes from (bridgePointLights).
@@ -117,7 +119,9 @@ def buildGroup(tree):
   sceneLight = build.vectorMath("ADD", build.vectorMath("ADD", build.color("ambientColor"), bounceTerm), sunTerm)
   caveShade = build.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=caveShadeAttribute)
   share = build.math("MULTIPLY", inputs["Share"], build.math("SUBTRACT", 1.0, caveShade.outputs["Fac"]))
-  light = build.vectorMath("ADD", build.vectorMath("ADD", inputs["Baked"], build.scale(sceneLight, share)), build.color("specialAmbientColor"))
+  glow = build.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=bakedGlowAttribute)
+  baked = build.vectorMath("ADD", inputs["Baked"], glow.outputs["Color"])
+  light = build.vectorMath("ADD", build.vectorMath("ADD", baked, build.scale(sceneLight, share)), build.color("specialAmbientColor"))
   # The client adds its point lights unscaled by the share of scene light; a surface without the attribute reads none.
   pointLight = build.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=pointLightAttribute)
   light = build.vectorMath("ADD", light, pointLight.outputs["Color"])
@@ -154,7 +158,7 @@ def buildGroup(tree):
     tree.links.new(distance, distanceColor.inputs[axis])
     tree.links.new(visibility, visibilityColor.inputs[axis])
   passOutputs = (
-    inputs["Base"], encodedNormal, inputs["Baked"], shareColor.outputs["Vector"], distanceColor.outputs["Vector"], pointLight.outputs["Color"],
+    inputs["Base"], encodedNormal, baked, shareColor.outputs["Vector"], distanceColor.outputs["Vector"], pointLight.outputs["Color"],
     visibilityColor.outputs["Vector"],
   )
   for index, passOutput in enumerate(passOutputs, 1):

@@ -53,6 +53,12 @@ levelCrest = 0.93
 overRim = 16.0
 crestTuck = 14.0
 endRun = 46.0
+# Rock goes back this far over the top of a front of buildings under it.
+frontHeadroom = 8.0
+# A front whose foot lies no more than this over a cliff's bottom stands on the cliff's floor.
+frontRise = 40.0
+# A front this near the wall, before it or within it, stands against it, and the rock goes back this far for it.
+frontReach = 60.0
 skyHeight = 5000.0
 # A traced line runs this far apart from cell to cell, and may leave the straight way between its ends by this share of it, up to so far.
 traceCell = 14.0
@@ -437,6 +443,8 @@ def buildFace(definition, ground):
   near = lambda corners: (numpy.max(corners, axis=0)[:2] >= low).all() and (numpy.min(corners, axis=0)[:2] <= high).all()
   ways = [way for way in openings(ground, wall) if near(way[0])]
   plots = [corners for corners in (bridgeHousing.footprint(plot, 4.0) for plot in bridgeHousing.plotObjects()) if near(corners)]
+  # A front that stands on this cliff's own floor clears it to its foot, or rows left out under the front would tie back through it.
+  fronts = [(front, -math.inf if low < bottom + frontRise else low, high) for front, low, high in frontages() if near(front)]
   clear = numpy.array([wayDistance(ways, plan[index] + normal[index] * stand[index], bottom, top) for index in range(len(marks))]) - wayMargin
   if not loop:
     # Looked for from the sky: on a sloping wall the line may stand higher than the bottom, and a look from there starts in the ground.
@@ -494,6 +502,7 @@ def buildFace(definition, ground):
     for index in range(1, len(marks) - (1 if loop else 0)):
       if numpy.dot(grid[index, row, :2] - grid[index - 1, row, :2], tangent[index]) < 0:
         grid[index, row, :2] = grid[index - 1, row, :2]
+  makeRoom(grid, fronts, plan, normal, stand)
   # Every foot goes down into the ground under it and under its neighbours, so no edge of it hangs.
   grounds = [wall.heightUnder(*grid[index, 0, :2], bottom + 40, 40 + footReach) for index in range(len(marks))]
   for index in range(len(marks)):
@@ -583,6 +592,37 @@ def cliffDefinition(name, existing, given):
   else:
     path = [[float(x), float(y)] for x, y in path]
   return spec | {"path": path, "outline": outline, "side": side, "bottom": float(spec["bottom"]), "top": float(spec["top"]), "shape": shape}
+
+
+def makeRoom(grid, fronts, plan, normal, stand):
+  """Leave the rock out where a front of buildings stands: below the front's top the face goes back past it into the rock, square at the
+  front's two ends, and over it the rock hangs out as it would."""
+  # The front over each line of the face, wherever it lies near the wall there.
+  over = []
+  for index in range(len(plan)):
+    reach = [plan[index] + normal[index] * (stand[index] + run) for run in numpy.linspace(-frontReach, frontReach, 13)]
+    over.append(next(((low, high) for front, low, high in fronts if any(bridgeSweep.insideOutline(*point, front) for point in reach)), None))
+  # The last row runs back into the rock behind and stays.
+  for index in [index for index, held in enumerate(over) if held is not None]:
+    low, high = over[index]
+    # Beside open rock the face turns straight in from its neighbour's own line.
+    beside = next((neighbour for neighbour in (index - 1, index + 1) if 0 <= neighbour < len(over) and over[neighbour] is None), index)
+    back = plan[beside] + normal[beside] * (stand[beside] + frontReach)
+    rows = [row for row in range(grid.shape[1] - 1) if low <= grid[index, row, 2] < high]
+    for row in rows:
+      grid[index, row, :2] = back
+    if rows:
+      grid[index, rows[-1], 2] = high
+
+
+def frontages():
+  """The fronts of buildings standing against rock, as (outline, bottom, top)."""
+  found = []
+  for owner in bpy.context.scene.objects:
+    if bridgeMeshAccess.frontageProperty in owner:
+      record = json.loads(owner[bridgeMeshAccess.frontageProperty])
+      found.append((numpy.array(record["outline"]), record["floor"] - record["foot"], record["top"] + frontHeadroom))
+  return found
 
 
 def buildCliff(name, given):

@@ -1,8 +1,8 @@
 """An EQG zone archive from what bridgeExport collects from a scene: the terrain (.ter) placed at the origin as TER_<zone>, its
 boundaries merged in as triangles without a material, each model (.mod) at its placements, triangles players pass through flagged 0x1,
 a version 1 .zon with the swim volumes and zone lines as regions and the scene's point lights, and every material's textures as DDS.
-The terrain placement carries baked light (ter_<zone>.lit) only where caves set daylight: no baked color, the share of scene light as
-alpha; models carry none. The client models the scene uses come in as clientModelBundle copies them: their entries and textures byte
+The terrain placement carries baked light (ter_<zone>.lit) where caves set daylight or bakeShade baked the ground: the light round its lamps
+as color, the share of scene light as alpha; models carry none. The client models the scene uses come in as clientModelBundle copies them: their entries and textures byte
 for byte, the scenery among them placed by the .zon under the names they are stored under (the client's own entry names, or with their
 archive's name before them where taken). The scene's emitters go beside the archive in the client's emitter list, which the client
 reads loose."""
@@ -76,11 +76,10 @@ def zoneArchive(collected, clientRoot):
   terrainFile = collected["terrain"]["file"]
   files[terrainFile] = model("ter", collected["terrain"])
   litFile = None
-  if collected["terrain"]["daylight"]:
-    # The terrain placement's baked light: no baked color, and as alpha the share of scene light each vertex takes (a cave's daylight).
-    shares = arrays[f"{collected['terrain']['arrays']}_shares"]
-    colors = numpy.zeros((len(shares), 4), dtype=numpy.uint32)
-    colors[:, 3] = numpy.round(numpy.clip(shares, 0.0, 1.0) * 255)
+  if collected["terrain"]["bakedLight"]:
+    # The terrain placement's baked light: the light baked round its lamps, and as alpha the share of scene light each vertex takes.
+    shares, glow = (arrays[f"{collected['terrain']['arrays']}_{field}"] for field in ("shares", "glow"))
+    colors = numpy.round(numpy.clip(numpy.column_stack([glow, shares]), 0.0, 1.0) * 255).astype(numpy.uint32)
     litFile = f"ter_{zone}.lit"
     files[litFile] = eqgWriter.litBytes(colors)
   for entry in collected["models"]:
