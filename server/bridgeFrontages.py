@@ -49,6 +49,7 @@ stairRise, stairTread = 2.0, 2.4
 ceilingDrop = 2.0
 # Faces round a light are cut this fine, so it falls off across them.
 lightCell = 7.0
+wallCell = 18.0
 panelProud = 0.25
 # A roof's open part, cut finer than the rest of it, which runs under the rock.
 terraceDepth, terraceCell = 48.0, 16.0
@@ -179,17 +180,26 @@ def openingsOf(bay, u0, u1):
 
 
 def wallWithOpenings(front, u0, u1, z0, z1, d, outlines, role, inward=False):
-  face = front.inner if inward else front.outer
-  edge = u0
-  for outline in outlines:
-    left, right, sill = outline[0][0], outline[-1][0], outline[0][1]
-    face(edge, left, z0, z1, d, role)
-    face(left, right, z0, sill, d, role)
+  """A wall cut round its openings, all of it cut at the same heights so baked light runs level across it and not in stripes."""
+  face, edge = front.inner if inward else front.outer, u0
+  crown = max((z for outline in outlines for _, z in outline), default=None)
+  over = None if crown is None else min(crown + ringWidth, z1)
+  marks = {z0, z1} | ({outlines[0][0][1], outlines[0][1][1], over} if outlines else set())
+  heights = [height for low, high in zip(sorted(marks), sorted(marks)[1:]) for height, _ in cells(low, high, wallCell)] + [z1]
+  for outline in [*outlines, None]:
+    left = u1 if outline is None else outline[0][0]
+    for low, high in zip(heights, heights[1:]):
+      face(edge, left, low, high, d, role)
+    if outline is None:
+      break
+    edge = right = outline[-1][0]
+    face(left, right, z0, outline[0][1], d, role)
     for (a, low), (b, high) in zip(outline[1:-1], outline[2:-1]):
-      corners = [(a, d, low), (b, d, high), (b, d, z1), (a, d, z1)]
+      corners = [(a, d, low), (b, d, high), (b, d, over), (a, d, over)]
       front.quad(corners[::-1] if inward else corners, role)
-    edge = right
-  face(edge, u1, z0, z1, d, role)
+    for low, high in zip(heights, heights[1:]):
+      if low >= over - 1e-6:
+        face(left, right, low, high, d, role)
 
 
 def reveal(front, outline, near, far, role, floorRole):
