@@ -137,8 +137,9 @@ class Ground:
       names += [slots[slot] for slot in faces.slots[solid]]
       offset += len(faces.positions)
     self.materials = names
-    self.tree = mathutils.bvhtree.BVHTree.FromPolygons(numpy.concatenate(positions).tolist(), numpy.concatenate(triangles).tolist())
-    self.surfaces = bridgeMeshAccess.PlayerSurfaces(trees=[("terrain", mathutils.Matrix.Identity(4), self.tree)])
+    positions = numpy.concatenate(positions)
+    self.tree = mathutils.bvhtree.BVHTree.FromPolygons(positions.tolist(), numpy.concatenate(triangles).tolist())
+    self.surfaces = bridgeMeshAccess.PlayerSurfaces(trees=[bridgeMeshAccess.surfaceTree("terrain", mathutils.Matrix.Identity(4), self.tree, positions)])
 
   def materialAt(self, point):
     return self.materials[self.tree.find_nearest(point)[2]]

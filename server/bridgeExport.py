@@ -309,7 +309,9 @@ def collisionSurfaces(collision):
   for index, name in enumerate(collision["ownerNames"]):
     used, corners = numpy.unique(collision["triangles"][collision["owners"] == index], return_inverse=True)
     if len(used):
-      trees.append((name, mathutils.Matrix.Identity(4), mathutils.bvhtree.BVHTree.FromPolygons(collision["positions"][used].tolist(), corners.reshape(-1, 3).tolist())))
+      positions = collision["positions"][used]
+      tree = mathutils.bvhtree.BVHTree.FromPolygons(positions.tolist(), corners.reshape(-1, 3).tolist())
+      trees.append(bridgeMeshAccess.surfaceTree(name, mathutils.Matrix.Identity(4), tree, positions))
   return bridgeMeshAccess.PlayerSurfaces(trees=trees) if trees else None
 
 

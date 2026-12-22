@@ -322,28 +322,66 @@ def swumFaces(faces):
   return numpy.array([isSwumMaterial(material) for material in faces.materials] + [False], dtype=bool)[faces.slots] & faces.passable
 
 
-def solidTrees(owners):
-  """(owner name, world matrix, BVH tree in the mesh's own space) for each of the objects' meshes (objectParts) over the faces players
-  do not pass through (meshFaces), leaving out meshes players pass through whole."""
+class SurfaceTree(typing.NamedTuple):
+  """A mesh to cast against: its owner's name, its world matrix, its BVH tree in its own space, and a sphere round it in the world, which
+  a cast passing it by never looks into."""
+  name: str
+  matrix: mathutils.Matrix
+  tree: mathutils.bvhtree.BVHTree
+  middle: tuple
+  radius: float
+
+
+def surfaceTree(name, matrix, tree, positions):
+  """A SurfaceTree with its sphere round the mesh's positions (rows, in its own space)."""
+  low, high = positions.min(axis=0), positions.max(axis=0)
+  middle = matrix @ mathutils.Vector((low + high) / 2)
+  # The most the matrix stretches any direction, its longest axis' length unless it shears.
+  stretch = float(numpy.linalg.norm(numpy.array(matrix.to_3x3()), 2))
+  return SurfaceTree(name, matrix, tree, tuple(middle), float(numpy.linalg.norm(high - low)) / 2 * stretch + castNudge)
+
+
+def meshTrees(owners, makeTree):
+  """A SurfaceTree for each of the objects' meshes (objectParts), from makeTree(part, depsgraph), which gives (tree, positions) or None to
+  leave the mesh out. Copies that draw one mesh alike share its tree: a planting is thousands of copies of a few."""
   bpy.context.view_layer.update()
   depsgraph = bpy.context.evaluated_depsgraph_get()
-  trees = []
+  shared, trees = {}, []
   for owner in owners:
     for part, matrix in objectParts(owner):
-      faces = meshFaces(part, depsgraph)
-      solid = solidFaces(faces)
-      if solid.all():
-        trees.append((owner.name, matrix, mathutils.bvhtree.BVHTree.FromObject(part, depsgraph)))
-      elif solid.any():
-        trees.append((owner.name, matrix, mathutils.bvhtree.BVHTree.FromPolygons(faces.positions.tolist(), faces.triangles[solid].tolist())))
+      alike = part.data.users > 1 and not part.modifiers and all(slot.link == "DATA" for slot in part.material_slots)
+      key = (part.data.as_pointer(), passableProperty in part) if alike else None
+      if key is None or key not in shared:
+        made = makeTree(part, depsgraph)
+        if key is not None:
+          shared[key] = made
+      else:
+        made = shared[key]
+      if made is not None:
+        trees.append(surfaceTree(owner.name, matrix, *made))
   return trees
 
 
+def solidTrees(owners):
+  """A SurfaceTree for each of the objects' meshes (objectParts) over the faces players do not pass through (meshFaces), leaving out
+  meshes players pass through whole."""
+  def makeTree(part, depsgraph):
+    faces = meshFaces(part, depsgraph)
+    solid = solidFaces(faces)
+    if not solid.any():
+      return None
+    if solid.all():
+      return mathutils.bvhtree.BVHTree.FromObject(part, depsgraph), faces.positions
+    return mathutils.bvhtree.BVHTree.FromPolygons(faces.positions.tolist(), faces.triangles[solid].tolist()), faces.positions
+  return meshTrees(owners, makeTree)
+
+
 def wholeTrees(owners):
-  """(owner name, world matrix, BVH tree in the mesh's own space) for each of the objects' meshes (objectParts), every face of it."""
-  bpy.context.view_layer.update()
-  depsgraph = bpy.context.evaluated_depsgraph_get()
-  return [(owner.name, matrix, mathutils.bvhtree.BVHTree.FromObject(part, depsgraph)) for owner in owners for part, matrix in objectParts(owner)]
+  """A SurfaceTree for each of the objects' meshes (objectParts), every face of it."""
+  def makeTree(part, depsgraph):
+    positions = meshFaces(part, depsgraph).positions
+    return (mathutils.bvhtree.BVHTree.FromObject(part, depsgraph), positions) if len(positions) else None
+  return meshTrees(owners, makeTree)
 
 
 def selectedTriangles(owners, select):
@@ -382,13 +420,16 @@ class Footing(typing.NamedTuple):
 
 class PlayerSurfaces:
   """Ray casts against what players stand on and are blocked by, never the faces they pass through (solidTrees): playerSolidObjects
-  but excluding; or against objects named as the surfaces to use, whole, whatever players do there (wholeTrees); or given (object
-  name, world matrix, BVH tree) trees."""
+  but excluding; or against objects named as the surfaces to use, whole, whatever players do there (wholeTrees); or given
+  SurfaceTrees."""
 
   def __init__(self, excluding=(), objects=None, trees=None):
     if trees is None:
       trees = solidTrees(playerSolidObjects(excluding)) if objects is None else wholeTrees([sceneObject for sceneObject in objects if sceneObject.name not in excluding])
-    self.members = [(name, matrix, matrix.inverted(), tree) for name, matrix, tree in trees]
+    self.members = list(trees)
+    self.inverses = [member.matrix.inverted() for member in self.members]
+    self.middles = numpy.array([member.middle for member in self.members]).reshape(-1, 3)
+    self.radii = numpy.array([member.radius for member in self.members])
     if not self.members:
       what = "the named objects have no meshes" if objects is not None else "the scene has nothing players stand on besides water, guides, regions, spawns, doors, and what they pass through"
       raise ValueError(f"Nothing to cast against: {what}" + (f" once {sorted(excluding)} are left out" if excluding else ""))
@@ -438,7 +479,13 @@ class PlayerSurfaces:
   def castOn(self, origin, direction, distance):
     """castWithNormal's hit with the name of the object it belongs to, or None."""
     nearest = None
-    for name, matrix, inverse, tree in self.members:
+    start, heading = numpy.array(origin[:]), numpy.array(mathutils.Vector(direction).normalized()[:])
+    toMiddle = self.middles - start
+    passing = numpy.clip(toMiddle @ heading, 0.0, distance)
+    aside = toMiddle - passing[:, None] * heading
+    for index in numpy.flatnonzero((aside * aside).sum(axis=1) <= self.radii ** 2).tolist():
+      name, matrix, tree = self.members[index][:3]
+      inverse = self.inverses[index]
       location, normal, _, _ = tree.ray_cast(inverse @ origin, (inverse.to_3x3() @ direction).normalized())
       if location is None:
         continue

@@ -167,7 +167,7 @@ class StructureGround:
     self.members = bridgeBoundaries.collisionSurfaces(boundaries=False).members
 
   def without(self, skipped):
-    return bridgeMeshAccess.PlayerSurfaces(trees=[(name, matrix, tree) for name, matrix, _, tree in self.members if name not in skipped])
+    return bridgeMeshAccess.PlayerSurfaces(trees=[member for member in self.members if member.name not in skipped])
 
 
 def runProbe(surfaces, row, overTop=-math.inf):

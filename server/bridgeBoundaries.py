@@ -9,7 +9,6 @@ import re
 
 import bpy
 import mathutils
-import mathutils.bvhtree
 import mathutils.geometry
 import numpy
 
@@ -60,9 +59,7 @@ def collisionSurfaces(boundaries=True):
 
 def boundarySurfaces():
   """Ray casts against the boundaries alone, or None when the scene has none."""
-  bpy.context.view_layer.update()
-  depsgraph = bpy.context.evaluated_depsgraph_get()
-  trees = [(found.name, found.matrix_world.copy(), mathutils.bvhtree.BVHTree.FromObject(found, depsgraph)) for found in boundaryObjects() if found.type == "MESH"]
+  trees = bridgeMeshAccess.wholeTrees([found for found in boundaryObjects() if found.type == "MESH"])
   return bridgeMeshAccess.PlayerSurfaces(trees=trees) if trees else None
 
 
