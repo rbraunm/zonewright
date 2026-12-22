@@ -982,7 +982,7 @@ def renderView(
     if labels is not None or shading in valueShadings:
       description |= bridgeShadings.prepareView(preview, shading, labels, os.path.splitext(outputPath)[0] + "_pass.exr")
     if shading == "client":
-      description["daylight"] = {"daylitTerrain": bridgeCaveLight.applyDaylight(preview)}
+      description["shadedTerrain"] = len(bridgeCaveLight.applyDaylight(preview))
       description["pointLights"] = bridgePointLights.applyPointLights(preview, sourceScene, [] if carriedLight is None else [carriedLight])
       description["emitters"] = bridgeEmitterDrawing.drawEmitters(preview, sourceScene, emitters)
     if shading == "coverage":

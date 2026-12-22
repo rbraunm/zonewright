@@ -36,6 +36,9 @@ middleSight = 160.0
 shortestSight = 40.0
 candidatesPerEye = 14
 columnSearches = 6
+# A kept eye steps aside this far, the nearest first, until nothing stands within leastRoom of it.
+sidesteps = (0, 12, 24, 40, 60)
+leastRoom = 9.0
 
 
 def insideOutline(x, y, outline):
@@ -157,14 +160,32 @@ def chooseEyes(regions, perRegion, seed):
   return {"eyes": eyes, "short": short}
 
 
+def clearFooting(surfaces, ground, headingDegrees):
+  """Where a player stands at a kept eye's ground or, where something has since been built there, the nearest place beside it with room
+  round the eye and ahead of it; the kept place where there is none so near, or None with nothing to stand on."""
+  kept = None
+  for aside in sidesteps:
+    for turn in range(0, 360, 45) if aside else (0,):
+      at = ground + bridgeViews.headingPitchForward(headingDegrees + turn, 0) * aside
+      footing = surfaces.footingBelow(at + mathutils.Vector((0, 0, 60)), 120)
+      if footing is None or abs(footing.z - ground.z) > max(aside, 25.0):
+        continue
+      if kept is None:
+        kept = footing
+      eye = footing + mathutils.Vector((0, 0, eyeHeight))
+      around = [surfaces.cast(eye, bridgeViews.headingPitchForward(headingDegrees + spread, 0), leastRoom) for spread in (0, -30, 30, 90, 180, 270)]
+      if not any(around):
+        return footing
+  return kept
+
+
 def standEyes(eyes):
-  """Each kept eye as an {eye, target} view, stood again on the ground now under it (the ground moves as a zone is shaped), or None
-  where nothing is left to stand on near it."""
+  """Each kept eye as an {eye, target} view, stood again on the ground now under it (the ground moves as a zone is shaped), out of the
+  way of what was built where it stood, or None where nothing is left to stand on near it."""
   surfaces = bridgeMeshAccess.PlayerSurfaces()
   views = []
   for item in eyes:
-    ground = mathutils.Vector(item["ground"])
-    footing = surfaces.footingBelow(ground + mathutils.Vector((0, 0, 60)), 120)
+    footing = clearFooting(surfaces, mathutils.Vector(item["ground"]), item["headingDegrees"])
     if footing is None:
       views.append(None)
       continue

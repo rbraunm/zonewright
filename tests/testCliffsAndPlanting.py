@@ -39,14 +39,15 @@ def testCliffStandsAgainstTheWallItTraces(stageBlenderServer, tmp_path):
     await stepScene(session, tmp_path)
     built = await session.expectSuccess("buildCliff", cliff)
     mesh = (await session.expectSuccess("runPython", {"code": "objectName = 'cliff'" + readMesh}))["result"]
-    again = await session.expectSuccess("buildCliff", cliff | {"shape": {"column": {"out": 5}}})
+    again = await session.expectSuccess("buildCliff", {"name": "cliff", "shape": {"column": {"out": 5}}})
+    bare = await session.expectError("buildCliff", {"name": "unbuilt", "top": 90})
     kept = await session.expectSuccess("getRockAndPlanting", {})
     wrongShape = await session.expectError("buildCliff", cliff | {"shape": {"columns": {"out": 5}}})
     noWall = await session.expectError("buildCliff", cliff | {"name": "lost", "path": {"level": 300, "from": [-300, 30], "to": [300, 30]}})
     taken = await session.expectError("buildCliff", cliff | {"name": "ground"})
-    return built, mesh, again, kept, wrongShape, noWall, taken
+    return built, mesh, again, bare, kept, wrongShape, noWall, taken
 
-  built, mesh, again, kept, wrongShape, noWall, taken = stageBlenderServer.session(steps)
+  built, mesh, again, bare, kept, wrongShape, noWall, taken = stageBlenderServer.session(steps)
   assert mesh["collections"] == ["terrain"] and built["rebuilt"] is False and built["triangles"] == len(mesh["faces"])
   # The wall rises toward +y, so the face stands before it at lower y and looks to -y, steeply: its area turned the other way is little.
   front = [face for face in mesh["faces"] if abs(face["normal"][2]) < 0.5]
@@ -57,8 +58,8 @@ def testCliffStandsAgainstTheWallItTraces(stageBlenderServer, tmp_path):
   # The bands change the rock at a bed, so level all along.
   assert {face["material"] for face in mesh["faces"]} == {"rock", "rockDark"}
   assert min(face["center"][2] for face in mesh["faces"] if face["material"] == "rock") > max(-10, 60 - 95)
-  assert again["rebuilt"] is True
-  assert [entry["name"] for entry in kept["cliffs"]] == ["cliff"] and kept["cliffs"][0]["shape"]["column"]["out"] == 5
+  assert again["rebuilt"] is True and again["length"] == built["length"] and "needs its bottom, material, path" in bare
+  assert [entry["name"] for entry in kept["cliffs"]] == ["cliff"] and kept["cliffs"][0]["shape"]["column"] == {"width": [24, 66], "out": 5, "edge": 0.2}
   assert "not 'columns'" in wrongShape and "nowhere rises past 300" in noWall and "another kind" in taken
 
 

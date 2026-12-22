@@ -40,11 +40,16 @@ lineStep = 6.0
 wallReach = 420.0
 # The face stands at least this far in front of the ground's wall, so the two never flicker through each other.
 wallGap = 2.5
+# Where the ground's wall leans back the beds step back with it, so the face never stands farther before it than this.
+deepestLedge = 60.0
 footSink = 6.0
 # Where the ground falls away before the wall, the foot is carried down to it, up to this far.
-footReach = 170.0
+footReach = 420.0
+# A column stands no higher than this over the ground behind the wall's rim, or it would show its hollow back.
+overRim = 16.0
 crestTuck = 14.0
 endRun = 46.0
+skyHeight = 5000.0
 # A traced line runs this far apart from cell to cell, and may leave the straight way between its ends by this share of it, up to so far.
 traceCell = 14.0
 traceRoom = (0.7, 900.0)
@@ -55,9 +60,9 @@ wayHeadroom = 60.0
 wayBanks, crossingCost = 34.0, 3.0
 
 
-def requireShape(shape):
-  """The default shape with what the caller changes; unknown names are refused."""
-  merged = json.loads(json.dumps(defaultShape))
+def requireShape(shape, base):
+  """The base shape with what the caller changes; unknown names are refused."""
+  merged = json.loads(json.dumps(base))
   for name, value in (shape or {}).items():
     if name not in merged:
       raise ValueError(f"A cliff's shape has {sorted(merged)}, not '{name}'")
@@ -227,6 +232,18 @@ def onAWay(ways, point):
   return False
 
 
+def risingSide(ground, path):
+  """Which side of a traced line the ground rises to, "right" or "left": what the trace went along, however near another wall stands."""
+  wall, top = Wall(ground), max((ground.matrix_world @ mathutils.Vector(corner)).z for corner in ground.bound_box) + 10
+  points, normals, _ = resampled(path, traceCell)
+  rise = 0.0
+  for point, normal in zip(points, normals):
+    right, left = (wall.heightUnder(*(point + normal * turn * 2 * traceCell), top, 1e5) for turn in (1, -1))
+    if right is not None and left is not None:
+      rise += right - left
+  return "right" if rise > 0 else "left"
+
+
 def wallSide(wall, points, normals, middle):
   """Which side of the line the wall stands on: 1 the right, -1 the left."""
   runs = {1: [], -1: []}
@@ -293,6 +310,12 @@ class LoopBacking:
   def ends(self, marks, total):
     return numpy.full(len(marks), math.inf)
 
+  def setBack(self, index, height):
+    return 0.0
+
+  def rimHeight(self, index):
+    return math.inf
+
   def crestEnd(self, index, level):
     return (*(self.plan[index] + 0.55 * (self.middle - self.plan[index])), level + 1.5)
 
@@ -331,19 +354,40 @@ class WallBacking:
     self.stand = interpolate(base)
     self.rim = interpolate(numpy.where(self.runs[:, -1] < wallReach, self.runs[:, -1], base + wallGap))
     self.wallRuns = numpy.stack([interpolate(self.runs[:, level]) for level in range(len(self.heights))], axis=1)
+    # A look meets nothing above the rim, or land beyond it, and under the slope a traced line may stand on: the lean there is what it
+    # was below, none at the foot.
+    leans = numpy.maximum(self.wallRuns - self.stand[:, None], 0)
+    met = numpy.stack([interpolate((self.runs[:, level] < wallReach).astype(float)) for level in range(len(self.heights))], axis=1) > 0.99
+    leans[:, 0] = numpy.where(met[:, 0], leans[:, 0], 0)
+    for level in range(1, len(self.heights)):
+      leans[:, level] = numpy.where(met[:, level], numpy.maximum(leans[:, level], leans[:, level - 1]), leans[:, level - 1])
+    reach = 9
+    padded = numpy.pad(leans, ((reach, reach), (0, 0)), mode="edge")
+    self.leans = numpy.stack([padded[index:index + 2 * reach + 1].min(axis=0) for index in range(len(leans))])
     return self.stand
 
   def ends(self, marks, total):
     return numpy.minimum(marks, total - marks)
 
+  def setBack(self, index, height):
+    """How far back of the foot a bed whose foot is at height stands, for the wall's lean."""
+    return max(0.0, float(numpy.interp(height, self.heights, self.leans[index])) - deepestLedge)
+
   def inside(self, index, z):
     """How far from the line a point just inside the ground's own wall lies."""
     return min(float(numpy.interp(z, self.heights, self.wallRuns[index])), self.stand[index] + 160) + 5
 
+  def rimHeight(self, index):
+    """The ground's height a little behind the wall's rim."""
+    height = self.wall.heightUnder(*(self.plan[index] + self.normal[index] * (self.rim[index] + 3 * crestTuck)), skyHeight, 1e5)
+    return math.inf if height is None else height
+
   def crestEnd(self, index, level):
+    """Where the crest meets the rock behind: in the wall at its own height or, where the wall ends lower, down in the ground there."""
     back = self.wall.cast((*self.plan[index], level - 1), (*self.normal[index], 0), wallReach)
-    inner = (self.rim[index] if back is None else back[0]) + crestTuck
-    return (*(self.plan[index] + self.normal[index] * inner), level - 1.5)
+    at = self.plan[index] + self.normal[index] * ((self.rim[index] if back is None else back[0]) + crestTuck)
+    ground = self.wall.heightUnder(*at, skyHeight, 1e5)
+    return (*at, level - 1.5 if ground is None else min(level - 1.5, ground - 2.0))
 
 
 def buildFace(definition, ground):
@@ -389,7 +433,10 @@ def buildFace(definition, ground):
   massMiddle = (masses[:-1] + masses[1:]) / 2
   grid = numpy.zeros((len(marks), len(rows) + 1, 3))
   # At its ends, and either side of a way through the wall, the face goes back into the ground's own.
-  ways, plots = openings(ground, wall), [bridgeHousing.footprint(plot, 4.0) for plot in bridgeHousing.plotObjects()]
+  low, high = plan.min(axis=0) - wallReach, plan.max(axis=0) + wallReach
+  near = lambda corners: (numpy.max(corners, axis=0)[:2] >= low).all() and (numpy.min(corners, axis=0)[:2] <= high).all()
+  ways = [way for way in openings(ground, wall) if near(way[0])]
+  plots = [corners for corners in (bridgeHousing.footprint(plot, 4.0) for plot in bridgeHousing.plotObjects()) if near(corners)]
   clear = numpy.array([wayDistance(ways, plan[index] + normal[index] * stand[index], bottom, top) for index in range(len(marks))]) - wayMargin
   taper = numpy.clip(numpy.minimum(backing.ends(marks, total), numpy.inf if loop else clear) / endRun, 0, 1)
   taper = taper * taper * (3 - 2 * taper)
@@ -401,9 +448,8 @@ def buildFace(definition, ground):
     shoulder[-1] = shoulder[0]
   for index, mark in enumerate(marks):
     column = columnOf[index]
-    front = stand[index] - taper[index] * (numpy.interp(marks[index], massMiddle, massOut[:-1]) + shape["apronOut"])
-    footHeight = wall.heightUnder(*(plan[index] + normal[index] * front), bottom + 40, 40 + footReach)
-    foot = (bottom - footReach if footHeight is None else min(footHeight, bottom + 20)) - footSink
+    setBacks = [backing.setBack(index, low) for low in beds[:-1]]
+    highest = min(columnTop[column], backing.rimHeight(index) + overRim)
     for row, (bed, height, proud) in enumerate(rows):
       z = height + bedShift[column] * (beds[bed + 1] - beds[bed]) * (0 if row == 0 or bed == len(beds) - 2 else 1)
       share = numpy.clip((z - bottom) / span, 0, 1)
@@ -418,17 +464,30 @@ def buildFace(definition, ground):
       while out > 0.5 and any(bridgeSweep.insideOutline(*(plan[index] + normal[index] * (stand[index] - out)), plot) for plot in plots):
         out *= 0.6
         held.add(index)
-      run = stand[index] - out
+      run = stand[index] + setBacks[bed] - out
       if taper[index] < 1:
         run = taper[index] * run + (1 - taper[index]) * backing.inside(index, z)
       # A column's shoulders round off under its top, so the crest breaks as rock does and not as a battlement.
-      crest = columnTop[column] - (1 - min(faceShare[index], 1.0)) * 0.35 * shape["column"]["out"] - shoulder[index]
+      crest = highest - (1 - min(faceShare[index], 1.0)) * 0.35 * shape["column"]["out"] - shoulder[index]
       if row and grid[index, row - 1, 2] >= crest:
         grid[index, row] = grid[index, row - 1]
         continue
-      grid[index, row] = (*(plan[index] + normal[index] * run), foot if row == 0 else min(z, crest))
+      grid[index, row] = (*(plan[index] + normal[index] * run), min(z, crest))
     # The crest runs back into the rock behind from the height its column ends at.
     grid[index, len(rows)] = backing.crestEnd(index, crest)
+  # In a tight corner the lines of the face cross as they stand out from it; a point that falls behind the one before it stays with it.
+  tangent = numpy.stack([-normal[:, 1], normal[:, 0]], axis=1)
+  if ((plan[1:] - plan[:-1]) * tangent[1:]).sum() < 0:
+    tangent = -tangent
+  for row in range(len(rows)):
+    for index in range(1, len(marks) - (1 if loop else 0)):
+      if numpy.dot(grid[index, row, :2] - grid[index - 1, row, :2], tangent[index]) < 0:
+        grid[index, row, :2] = grid[index - 1, row, :2]
+  # Every foot goes down into the ground under it and under its neighbours, so no edge of it hangs.
+  grounds = [wall.heightUnder(*grid[index, 0, :2], bottom + 40, 40 + footReach) for index in range(len(marks))]
+  for index in range(len(marks)):
+    beside = [height for height in grounds[max(0, index - 1):index + 2] if height is not None]
+    grid[index, 0, 2] = (min(min(beside), bottom + 20) if beside else bottom - footReach) - footSink
   vertexCount = grid.shape[1]
   faces, bedOfFace = [], []
   flat = grid.reshape(-1, 3)
@@ -478,29 +537,49 @@ def requireBands(bands, material):
   return chosen
 
 
-def buildCliff(name, path, bottom, top, material, ground, side=None, bands=None, crestMaterial=None, worldUnitsPerRepeat=90.0, shape=None, seed=0):
-  """Build a cliff, or build again the one of that name."""
-  if side not in (None, "left", "right"):
-    raise ValueError(f"side is left or right of the line as drawn, or none to find the wall, got {side!r}")
-  if worldUnitsPerRepeat <= 0:
-    raise ValueError(f"worldUnitsPerRepeat must be positive, got {worldUnitsPerRepeat}")
-  existing = bpy.data.objects.get(name)
-  if existing is not None and cliffProperty not in existing:
-    raise ValueError(f"'{name}' is an object of another kind")
-  groundObject = bridgeMeshAccess.requireMeshObject(ground)
-  outline = None
+cliffDefaults = {"ground": "ground", "side": None, "bands": None, "crestMaterial": None, "worldUnitsPerRepeat": 90.0, "seed": 0}
+
+
+def cliffDefinition(name, existing, given):
+  """What a cliff is built from: what is given, else what it was built from before, else the defaults."""
+  stored = {} if existing is None else json.loads(existing[cliffProperty])
+  if stored.get("outline") is not None:
+    stored["path"] = {"outline": stored["outline"]}
+  stored.pop("outline", None)
+  if "path" in given:
+    # Another line has its wall on a side of its own.
+    stored.pop("side", None)
+  shape = requireShape(given.get("shape"), stored.get("shape") or defaultShape)
+  spec = cliffDefaults | stored | given
+  missing = sorted({"path", "bottom", "top", "material"} - set(spec))
+  if missing:
+    raise ValueError(f"A new cliff needs its {', '.join(missing)}; '{name}' was not built before")
+  if spec["side"] not in (None, "left", "right"):
+    raise ValueError(f"side is left or right of the line as drawn, or none to find the wall, got {spec['side']!r}")
+  if spec["worldUnitsPerRepeat"] <= 0:
+    raise ValueError(f"worldUnitsPerRepeat must be positive, got {spec['worldUnitsPerRepeat']}")
+  path, outline, side = spec["path"], None, spec["side"]
   if isinstance(path, dict) and set(path) == {"outline"}:
     outline, path = [[float(x), float(y)] for x, y in path["outline"]], None
     if len(outline) < 3:
       raise ValueError("A butte's outline is at least three [x, y] points round its foot")
   elif isinstance(path, dict):
-    path = traceFoot(groundObject, path)
+    ground = bridgeMeshAccess.requireMeshObject(spec["ground"])
+    path = traceFoot(ground, path)
+    side = side or risingSide(ground, path)
   else:
     path = [[float(x), float(y)] for x, y in path]
-  definition = {
-    "path": path, "outline": outline, "bottom": float(bottom), "top": float(top), "side": side, "seed": seed, "shape": requireShape(shape),
-    "material": material, "bands": bands, "crestMaterial": crestMaterial, "worldUnitsPerRepeat": worldUnitsPerRepeat, "ground": ground,
-  }
+  return spec | {"path": path, "outline": outline, "side": side, "bottom": float(spec["bottom"]), "top": float(spec["top"]), "shape": shape}
+
+
+def buildCliff(name, given):
+  """Build a cliff, or build again the one of that name with what is given changed."""
+  existing = bpy.data.objects.get(name)
+  if existing is not None and cliffProperty not in existing:
+    raise ValueError(f"'{name}' is an object of another kind")
+  definition = cliffDefinition(name, existing, given)
+  groundObject = bridgeMeshAccess.requireMeshObject(definition["ground"])
+  material, bands, crestMaterial, worldUnitsPerRepeat = (definition[key] for key in ("material", "bands", "crestMaterial", "worldUnitsPerRepeat"))
   chosen = requireBands(bands, material)
   names = [band[1] for band in chosen] + ([] if crestMaterial is None else [crestMaterial])
   if crestMaterial is not None:

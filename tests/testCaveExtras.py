@@ -807,7 +807,7 @@ def testDaylightDarkensTheCaveInTheClientsView(stageBlenderServer, tmp_path):
 
   # Deep in the room, past where its daylight falls to nothing, it takes no scene light: black without lamps. Without daylight set, the
   # same view is lit as the cliff outside is.
-  assert described["daylight"]["daylitTerrain"] == ["ground"]
+  assert described["shadedTerrain"] == 1
   assert brightness(darkened) < 1 and brightness(lit) > 20
 
 

@@ -2488,8 +2488,9 @@ async def createTerrainGrid(context: Context, name: str, size: list[float], spac
 
 @guardedTool()
 async def buildCliff(
-  context: Context, name: str, path: list | dict, bottom: float, top: float, material: str, ground: str = "ground", side: str | None = None,
-  bands: list[dict] | None = None, crestMaterial: str | None = None, worldUnitsPerRepeat: float = 90.0, shape: dict | None = None, seed: int = 0,
+  context: Context, name: str, path: list | dict | None = None, bottom: float | None = None, top: float | None = None, material: str | None = None,
+  ground: str | None = None, side: str | None = None, bands: list[dict] | None = None, crestMaterial: str | None = None,
+  worldUnitsPerRepeat: float | None = None, shape: dict | None = None, seed: int | None = None,
 ):
   """Build a cliff of real rock against the ground's wall, along a line drawn in the open at the wall's foot: buttresses, columns with
   cracks between them, level beds with grooves, a broken crest, an apron at the foot, every plane a flat face that takes its own light.
@@ -2504,12 +2505,14 @@ async def buildCliff(
   shape changes the form, any of {"buttress": {"length": [least, most], "out"}, "column": {"width": [least, most], "out", "edge"},
   "bed": {"height": [least, most], "groove", "step"}, "crest": {"drop"}, "batter", "apron", "apronOut"}, in world units (batter and
   apron are shares); the seed only draws the sizes. Vary the shape between cliffs as the land does: one shape everywhere is wallpaper
-  again. Built again under its name it is replaced. It is terrain: players collide with it and it exports as ground.
+  again. A new cliff needs its path, bottom, top and material (ground is "ground", a texture repeat 90 units, unless given). Named again,
+  it is built again from what it was built from, with what is given changed: by its name alone after the ground moved. It is terrain: players collide with it and it exports as ground.
   bakeShade after, or its cracks are as bright as its faces."""
-  return await callBridge(context, "buildCliff", {
-    "name": name, "path": path, "bottom": bottom, "top": top, "material": material, "ground": ground, "side": side, "bands": bands,
+  given = {
+    "path": path, "bottom": bottom, "top": top, "material": material, "ground": ground, "side": side, "bands": bands,
     "crestMaterial": crestMaterial, "worldUnitsPerRepeat": worldUnitsPerRepeat, "shape": shape, "seed": seed,
-  })
+  }
+  return await callBridge(context, "buildCliff", {"name": name, "given": {key: value for key, value in given.items() if value is not None}})
 
 
 paletteCollection = "palette"

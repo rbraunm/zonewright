@@ -177,18 +177,19 @@ result = {'light': [light.name, [round(value, 4) for value in light.location], [
     await session.expectSuccess("newFile", {"discardUnsavedChanges": True})
     imported = await session.expectSuccess("importZoneFile", {"path": str(archivePath)})
     environment = await session.expectSuccess("runPython", {"code": readEnvironment})
-    return exported, surveyed, texture, light, imported, environment["result"]
+    measured = (await session.expectSuccess("getAsset", {"id": texture["assets"][0]["id"]}))["measured"]
+    return exported, surveyed, texture, measured, light, imported, environment["result"]
 
-  exported, surveyed, texture, light, imported, environment = stageBlenderServer.session(steps)
+  exported, surveyed, texture, measured, light, imported, environment = stageBlenderServer.session(steps)
   assert exported["lights"] == 1 and exported["emitters"] == 1 and exported["emitterList"] == str(tmp_path / "roundtrip_EnvironmentEmitters.txt")
   assert eqgFiles.parseZone(eqArchive.EQArchive(archivePath).read("roundtrip.zon"), "roundtrip.zon")["lights"] == [{"name": "LIT_torch01", "position": (10.0, -20.0, 8.0), "color": (1.0, 0.5, 0.25), "radius": 60.0}]
   assert (tmp_path / "roundtrip_EnvironmentEmitters.txt").read_text(encoding="latin1").splitlines() == ["Name^EmitterDefIdx^X^Y^Z^Lifespan", "campfire01^259^5.000000^5.000000^1.000000^4000000"]
   assert surveyed["kinds"]["texture"]["assets"] == 1 and surveyed["kinds"]["light"]["assets"] == 1 and surveyed["kinds"]["emitter"]["assets"] == 1
   # The catalog measures the exported terrain as it was textured: one repeat every 32 units over all of the flat ground.
   [entry] = texture["assets"]
-  assert entry["mainUse"]["unitsPerRepeat"] == 32.0 and entry["mainUse"]["areaShare"] == 1.0 and entry["mainUse"]["slopeShares"]["flat"] == 1.0
+  assert entry["mainUse"]["unitsPerRepeat"] == 32.0 and entry["mainUse"]["areaShare"] == 1.0 and entry["mainUse"]["on"] == "flat"
   assert entry["size"] == "64x64" and entry["tiles"] is True
-  assert all(abs(measured - expected) <= 1 for measured, expected in zip(entry["meanColor"], (135, 67.5, 30)))
+  assert all(abs(channel - expected) <= 1 for channel, expected in zip(measured["meanColor"], (135, 67.5, 30)))
   assert light["assets"][0]["colors"] == [{"rgb": [1.0, 0.5, 0.25], "count": 1}] and light["assets"][0]["radii"] == [60.0]
   assert imported["lights"] == 1 and imported["emitters"] == 1
   assert environment == {"light": ["LIT_torch01", [10.0, -20.0, 8.0], [1.0, 0.5, 0.25], 60.0], "emitter": ["campfire01", [5.0, 5.0, 1.0], 259, 4000000]}
