@@ -92,11 +92,11 @@ def carriedLightAt(lightType, position, radius, zoneId):
 
 
 def reachesBox(light, low, high):
-  """Whether a light's sphere of influence reaches a box: the test this preview takes for the dPVS region of influence the client
+  """Whether a light's sphere of influence reaches a box, or each of many (low and high as rows): the test this preview takes for the dPVS region of influence the client
   makes of each light, whose own test is not traced."""
   position = numpy.asarray(light["position"], dtype=float)
   nearest = numpy.clip(position, low, high)
-  return float(numpy.sum((position - nearest) ** 2)) <= light["radius"] ** 2
+  return numpy.sum((position - nearest) ** 2, axis=-1) <= light["radius"] ** 2
 
 
 def eligible(lights, takesAllLights):

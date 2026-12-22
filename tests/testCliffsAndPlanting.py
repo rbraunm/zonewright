@@ -114,13 +114,14 @@ def testPlantingKeepsToWhereEachKindGrows(stageBlenderServer, tmp_path):
       await session.expectSuccess("createPrimitive", {"kind": "cube", "name": name, "size": [4, 4, 6], "location": [0, 0, 500], "collection": "sources"})
     first = await session.expectSuccess("plantRegions", plant)
     firstPlaces = (await session.expectSuccess("runPython", {"code": places}))["result"]
-    second = await session.expectSuccess("plantRegions", plant)
+    second = await session.expectSuccess("plantRegions", {"name": "growth"})
     secondPlaces = (await session.expectSuccess("runPython", {"code": places}))["result"]
+    unplanted = await session.expectError("plantRegions", {"name": "nothingYet", "seed": 2})
     unknown = await session.expectError("plantRegions", plant | {"regions": ["nowhere"]})
     badEntry = await session.expectError("plantRegions", plant | {"palette": [{"source": "bush", "density": 4}]})
-    return first, firstPlaces, second, secondPlaces, unknown, badEntry
+    return first, firstPlaces, second, secondPlaces, unplanted, unknown, badEntry
 
-  first, firstPlaces, second, secondPlaces, unknown, badEntry = stageBlenderServer.session(steps)
+  first, firstPlaces, second, secondPlaces, unplanted, unknown, badEntry = stageBlenderServer.session(steps)
   assert first["replaced"] is False and second["replaced"] is True and firstPlaces == secondPlaces
   assert {entry["source"]: entry["placed"] > 0 for entry in first["bySource"]} == {"bush": True, "tuft": True} and first["placed"] == len(firstPlaces)
   bushes = [place for place in firstPlaces if place[3].startswith("bush")]
@@ -129,7 +130,7 @@ def testPlantingKeepsToWhereEachKindGrows(stageBlenderServer, tmp_path):
   # Nothing on the paving (its faces start at x 100), and tufts only on the level.
   assert all(x <= 101 for x, *_ in firstPlaces)
   assert all(math.isclose(z, 0, abs_tol=4) or math.isclose(z, 120, abs_tol=4) for _, _, z, name in firstPlaces if name.startswith("tuft"))
-  assert "unknown: ['nowhere']" in unknown and "takes" in badEntry
+  assert "needs its regions and palette" in unplanted and "unknown: ['nowhere']" in unknown and "takes" in badEntry
 
 
 def testButteStandsFreeWithItsRockOutwardAndItsTopClosed(stageBlenderServer, tmp_path):
@@ -158,3 +159,58 @@ def testButteStandsFreeWithItsRockOutwardAndItsTopClosed(stageBlenderServer, tmp
   assert edges and all(point[2] < 0 for edge in edges for point in edge)
   assert 150 - 1.7 * 42 < max(z for _, _, z in mesh["vertices"]) <= 152
   assert "at least three" in short
+
+
+def testCliffComesDownAtItsEndsAndLeavesAStretchWithoutAFloor(stageBlenderServer, tmp_path):
+  # A pit 200 deep in the floor before the wall, from x 60 to 140.
+  pit = """
+ground = bpy.data.objects["ground"]
+for vertex in ground.data.vertices:
+  if 60 <= vertex.co.x <= 140 and vertex.co.y <= 40:
+    vertex.co.z = -200
+ground.data.update()
+"""
+
+  async def steps(session):
+    await stepScene(session, tmp_path)
+    await session.expectSuccess("runPython", {"code": pit})
+    built = await session.expectSuccess("buildCliff", cliff | {"path": [[-300, 25], [300, 25]], "side": "left"})
+    mesh = (await session.expectSuccess("runPython", {"code": "objectName = 'cliff'" + readMesh}))["result"]
+    return built, mesh
+
+  built, mesh = stageBlenderServer.session(steps)
+  highest = lambda low, high: max((z for x, _, z in mesh["vertices"] if low < x < high), default=None)
+  assert built["openedForWays"] > 0 and not [face for face in mesh["faces"] if 70 < face["center"][0] < 130]
+  assert highest(-200, -50) > 80 and highest(-300, -288) < 60 and min(z for _, _, z in mesh["vertices"]) > -180
+
+
+def testFurnishedWayStandsOffItsEdgesAndOffThePlots(stageBlenderServer, tmp_path):
+  lamp = {
+    "name": "lamps", "way": {"path": [[-300, -100, 0], [300, -100, 0]], "width": 20}, "source": "post", "spacing": 100, "side": "both", "offset": 3,
+    "light": {"height": 10, "color": [1, 0.6, 0.3], "radius": 60}, "emitter": {"height": 11, "definition": 106},
+  }
+  readSet = """
+members = bpy.data.collections["lamps"].objects
+result = {kind: sorted([round(value, 2) for value in member.location] for member in members if member.type == kind) for kind in ("MESH", "LIGHT", "EMPTY")}
+"""
+
+  async def steps(session):
+    await stepScene(session, tmp_path)
+    await session.expectSuccess("createPrimitive", {"kind": "cylinder", "name": "post", "size": [2, 2, 12], "location": [0, 0, 500], "segments": 8})
+    await session.expectSuccess("setZoneHousing", {"role": "featured", "intent": "a street", "placement": "world", "plotBudget": {"player": 2, "guild": 0}})
+    await session.expectSuccess("placePlot", {"address": "1 Street", "kind": "player", "center": [0, -150], "facingDegrees": 0, "size": [80, 80]})
+    first = await session.expectSuccess("furnishWay", lamp)
+    standing = (await session.expectSuccess("runPython", {"code": readSet}))["result"]
+    again = await session.expectSuccess("furnishWay", lamp | {"side": "left", "light": None, "emitter": None})
+    after = (await session.expectSuccess("runPython", {"code": readSet}))["result"]
+    noRoute = await session.expectError("furnishWay", lamp | {"way": "Main Street"})
+    return first, standing, again, after, noRoute
+
+  first, standing, again, after, noRoute = stageBlenderServer.session(steps)
+  # Seven stations 100 apart, one each side at 13 from the middle line; the plot's yard takes the ones whose foot is in it.
+  assert first["placed"] + first["skipped"] == 14 and first["lights"] == first["flames"] == first["placed"]
+  assert {y for _, y, _ in standing["MESH"]} == {-113.0, -87.0} and all(z == 0 for *_, z in standing["MESH"])
+  assert not [place for place in standing["MESH"] if abs(place[0]) <= 40 and place[1] <= -110]
+  assert standing["LIGHT"] == [[x, y, 10.0] for x, y, _ in standing["MESH"]] and standing["EMPTY"] == [[x, y, 11.0] for x, y, _ in standing["MESH"]]
+  assert again["replaced"] is True and again["placed"] == 7 and after["LIGHT"] == [] and {y for _, y, _ in after["MESH"]} == {-87.0}
+  assert "No graded route 'Main Street'" in noRoute

@@ -2530,7 +2530,9 @@ async def paletteSource(context, zone, model):
 
 
 @guardedTool()
-async def plantRegions(context: Context, name: str, regions: list[str], palette: list[dict], notOn: list[str] = [], seed: int = 0):
+async def plantRegions(
+  context: Context, name: str, regions: list[str] | None = None, palette: list[dict] | None = None, notOn: list[str] | None = None, seed: int | None = None,
+):
   """Plant a palette over whole regions in one go, or plant again the planting of that name: trees, shrubs, grass, boulders, each entry
   {"model": a client model, "zone": the zone whose archives hold it} (it ships with the zone as placeObject's scenery does) or
   {"source": an object of the file to copy}, with "per10k": how many per 10,000 square units, "scale":
@@ -2539,16 +2541,35 @@ async def plantRegions(context: Context, name: str, regions: list[str], palette:
   how near the favored thing, "apart": how near each other as a share of their widths}. Put large things first: later entries keep clear
   of them. notOn names materials nothing grows on (paving). Nothing is planted on plots, graded ways, or water, in what already stands, or in part of a region a smaller unnamed region
   holds. The client's outdoor zones place 1 to 3 things per 10,000 square units over all. The planting is a collection of linked copies,
-  each movable; planting again under the name replaces them all."""
+  each movable; planting again under the name replaces them all, from what it was planted from with what is given changed: by its name
+  alone after the ground or the cliffs moved."""
   entries = []
-  for entry in palette:
+  for entry in palette or []:
     if "model" not in entry:
       entries.append(entry)
       continue
     if "source" in entry or "zone" not in entry:
       raise ToolError(f"A palette entry names a client model with its zone, or a source of the file, not both: {entry!r}")
     entries.append({key: value for key, value in entry.items() if key not in ("model", "zone")} | {"source": await paletteSource(context, entry["zone"], entry["model"])})
-  return await callBridge(context, "plant", {"name": name, "regions": regions, "palette": entries, "seed": seed, "notOn": notOn})
+  given = {"regions": regions, "palette": entries or None, "seed": seed, "notOn": notOn}
+  return await callBridge(context, "plant", {"name": name, "given": {key: value for key, value in given.items() if value is not None}})
+
+
+@guardedTool()
+async def furnishWay(
+  context: Context, name: str, way: str | dict, source: str, spacing: float, side: str = "alternate", offset: float = 2.0, turnDegrees: float = 0.0,
+  scale: list[float] = [1.0, 1.0], light: dict | None = None, emitter: dict | None = None, seed: int = 0,
+):
+  """Set copies of an object of the file (a lamp post, a planter, a palm, a banner) along a way every `spacing` units, just off its edge,
+  as one set under its name: way is a graded route's name (gradeRoute) or {"path": [[x, y, z], ...], "width": w}; side is alternate,
+  left, right (of the way as drawn) or both; each faces the way, turned by turnDegrees. light {"height", "color", "radius"} hangs a point
+  light on each that lights the ground (the client lights a piece of terrain by its three strongest, so space them wider than their
+  radius), and emitter {"height", "definition"} a flame. Copies stand on the ground, off plots, banks and water, skipped where none
+  is; set again under the name, the set is replaced. A street reads as a street by what stands along it, by day and lit at night."""
+  return await callBridge(context, "furnishWay", {
+    "name": name, "way": way, "source": source, "spacing": spacing, "side": side, "offset": offset, "turnDegrees": turnDegrees, "scale": scale,
+    "light": light, "emitter": emitter, "seed": seed,
+  })
 
 
 @guardedTool()

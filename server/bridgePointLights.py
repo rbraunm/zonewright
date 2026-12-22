@@ -79,12 +79,14 @@ class Unit:
 def renderedMeshes(preview, depsgraph):
   """Each mesh the preview renders, as (owner, evaluated mesh object, world matrix) while the depsgraph instance is valid: the owner is
   the scene object, or the collection instance placing it."""
+  # Asked of the scene's own collection, each name is a search through every object.
+  shown = {sceneObject.name for sceneObject in preview.scene.objects}
   for instance in depsgraph.object_instances:
     evaluated = instance.object
     if evaluated.type != "MESH":
       continue
     owner = instance.parent.original if instance.is_instance and instance.parent is not None else evaluated.original
-    if owner.name in preview.scene.objects:
+    if owner.name in shown:
       yield owner, evaluated, instance.matrix_world
 
 
@@ -93,12 +95,12 @@ def reachedOwners(preview, depsgraph, lights):
   corners = {}
   for owner, evaluated, matrix in renderedMeshes(preview, depsgraph):
     corners.setdefault(owner.name, []).extend(matrix @ mathutils.Vector(corner) for corner in evaluated.bound_box)
-  reached = set()
-  for name, points in corners.items():
-    low, high = numpy.array(points).min(0), numpy.array(points).max(0)
-    if any(clientPointLights.reachesBox(light, low, high) for light in lights):
-      reached.add(name)
-  return reached
+  if not corners:
+    return set()
+  names, boxes = list(corners), [numpy.array(points) for points in corners.values()]
+  low, high = numpy.array([box.min(0) for box in boxes]), numpy.array([box.max(0) for box in boxes])
+  reached = numpy.any([clientPointLights.reachesBox(light, low, high) for light in lights], axis=0)
+  return {name for name, isReached in zip(names, reached) if isReached}
 
 
 def collectUnits(preview, depsgraph, terrainNames, reached):

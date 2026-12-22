@@ -44,7 +44,11 @@ wallGap = 2.5
 deepestLedge = 60.0
 footSink = 6.0
 # Where the ground falls away before the wall, the foot is carried down to it, up to this far.
-footReach = 420.0
+footReach = 170.0
+# Ground farther than this under a stretch of the line is the floor of a tier below: this one leaves the stretch open.
+deepestFloor = 90.0
+# The crest's material lies where the crest is about level; what tips more steeply is bare rock.
+levelCrest = 0.93
 # A column stands no higher than this over the ground behind the wall's rim, or it would show its hollow back.
 overRim = 16.0
 crestTuck = 14.0
@@ -353,10 +357,10 @@ class WallBacking:
     interpolate = lambda values: numpy.interp(marks, self.along, values)
     self.stand = interpolate(base)
     self.rim = interpolate(numpy.where(self.runs[:, -1] < wallReach, self.runs[:, -1], base + wallGap))
-    self.wallRuns = numpy.stack([interpolate(self.runs[:, level]) for level in range(len(self.heights))], axis=1)
+    wallRuns = numpy.stack([interpolate(self.runs[:, level]) for level in range(len(self.heights))], axis=1)
     # A look meets nothing above the rim, or land beyond it, and under the slope a traced line may stand on: the lean there is what it
     # was below, none at the foot.
-    leans = numpy.maximum(self.wallRuns - self.stand[:, None], 0)
+    leans = numpy.maximum(wallRuns - self.stand[:, None], 0)
     met = numpy.stack([interpolate((self.runs[:, level] < wallReach).astype(float)) for level in range(len(self.heights))], axis=1) > 0.99
     leans[:, 0] = numpy.where(met[:, 0], leans[:, 0], 0)
     for level in range(1, len(self.heights)):
@@ -372,10 +376,6 @@ class WallBacking:
   def setBack(self, index, height):
     """How far back of the foot a bed whose foot is at height stands, for the wall's lean."""
     return max(0.0, float(numpy.interp(height, self.heights, self.leans[index])) - deepestLedge)
-
-  def inside(self, index, z):
-    """How far from the line a point just inside the ground's own wall lies."""
-    return min(float(numpy.interp(z, self.heights, self.wallRuns[index])), self.stand[index] + 160) + 5
 
   def rimHeight(self, index):
     """The ground's height a little behind the wall's rim."""
@@ -432,14 +432,21 @@ def buildFace(definition, ground):
   span = top - bottom
   massMiddle = (masses[:-1] + masses[1:]) / 2
   grid = numpy.zeros((len(marks), len(rows) + 1, 3))
-  # At its ends, and either side of a way through the wall, the face goes back into the ground's own.
+  # At its ends, and either side of a way through the wall or a stretch without a floor of its own, the rock comes down to the ground.
   low, high = plan.min(axis=0) - wallReach, plan.max(axis=0) + wallReach
   near = lambda corners: (numpy.max(corners, axis=0)[:2] >= low).all() and (numpy.min(corners, axis=0)[:2] <= high).all()
   ways = [way for way in openings(ground, wall) if near(way[0])]
   plots = [corners for corners in (bridgeHousing.footprint(plot, 4.0) for plot in bridgeHousing.plotObjects()) if near(corners)]
   clear = numpy.array([wayDistance(ways, plan[index] + normal[index] * stand[index], bottom, top) for index in range(len(marks))]) - wayMargin
+  if not loop:
+    floors = [wall.heightUnder(*(plan[index] + normal[index] * (stand[index] - 12)), bottom + 60, 1e5) for index in range(len(marks))]
+    bare = numpy.array([floor is None or floor < bottom - deepestFloor for floor in floors])
+    if bare.any():
+      clear = numpy.minimum(clear, numpy.abs(marks[:, None] - marks[bare][None]).min(axis=1) - 1.0)
   taper = numpy.clip(numpy.minimum(backing.ends(marks, total), numpy.inf if loop else clear) / endRun, 0, 1)
   taper = taper * taper * (3 - 2 * taper)
+  # A column comes down whole, so the end of a cliff is steps of rock.
+  columnTaper = numpy.array([taper[columnOf == column].mean() for column in range(columnCount)])
   opened = clear <= 0
   if loop and opened.any():
     raise ValueError(f"A graded way or a cave runs into the butte near {[round(float(value)) for value in plan[int(opened.argmax())]]}; draw it clear of them")
@@ -450,6 +457,7 @@ def buildFace(definition, ground):
     column = columnOf[index]
     setBacks = [backing.setBack(index, low) for low in beds[:-1]]
     highest = min(columnTop[column], backing.rimHeight(index) + overRim)
+    highest = bottom + (highest - bottom) * columnTaper[column]
     for row, (bed, height, proud) in enumerate(rows):
       z = height + bedShift[column] * (beds[bed + 1] - beds[bed]) * (0 if row == 0 or bed == len(beds) - 2 else 1)
       share = numpy.clip((z - bottom) / span, 0, 1)
@@ -465,8 +473,6 @@ def buildFace(definition, ground):
         out *= 0.6
         held.add(index)
       run = stand[index] + setBacks[bed] - out
-      if taper[index] < 1:
-        run = taper[index] * run + (1 - taper[index]) * backing.inside(index, z)
       # A column's shoulders round off under its top, so the crest breaks as rock does and not as a battlement.
       crest = highest - (1 - min(faceShare[index], 1.0)) * 0.35 * shape["column"]["out"] - shoulder[index]
       if row and grid[index, row - 1, 2] >= crest:
@@ -504,7 +510,7 @@ def buildFace(definition, ground):
   if loop:
     rim = [index * vertexCount + vertexCount - 1 for index in range(len(marks))]
     summit = len(flat)
-    flat = numpy.vstack([flat, [*flat[rim[:-1], :2].mean(axis=0), flat[rim[:-1], 2].max()]])
+    flat = numpy.vstack([flat, [*flat[rim[:-1], :2].mean(axis=0), float(numpy.median(flat[rim[:-1], 2])) + 3]])
     faces += [(first, second, summit) for first, second in zip(rim, rim[1:])]
     bedOfFace += ["crest"] * (len(rim) - 1)
   # Faces look out of the rock, toward the line.
@@ -592,9 +598,13 @@ def buildCliff(name, given):
     mesh.materials.append(bpy.data.materials[slot])
   beds = report["beds"]
   indices = []
-  for bed in bedOfFace:
+  for bed, face in zip(bedOfFace, faces):
     if bed == "crest":
-      indices.append(slots[crestMaterial if crestMaterial is not None else chosen[-1][1]])
+      a, b, c = vertices[list(face)]
+      across = numpy.cross(b - a, c - a)
+      height = (a[2] + b[2] + c[2]) / 3
+      level = crestMaterial is not None and across[2] > levelCrest * numpy.linalg.norm(across)
+      indices.append(slots[crestMaterial if level else [slot for start, slot in chosen if start <= height][-1]])
     else:
       middle = (beds[bed] + beds[bed + 1]) / 2
       indices.append(slots[[slot for height, slot in chosen if height <= middle][-1]])

@@ -153,10 +153,17 @@ def waterTree():
   return tree if points else None
 
 
-def plant(name, regions, palette, seed=0, notOn=()):
-  """Plant the palette over the regions as one planting, replacing the planting of that name."""
+def plant(name, given):
+  """Plant a palette over regions as one planting, or plant again the one of that name with what is given changed."""
   if not name.strip():
     raise ValueError("A planting needs a name: its collection's")
+  old = bpy.data.collections.get(name)
+  if old is not None and plantingProperty not in old:
+    raise ValueError(f"'{name}' is a collection of another kind")
+  spec = {"seed": 0, "notOn": []} | ({} if old is None else json.loads(old[plantingProperty])) | given
+  if not {"regions", "palette"} <= set(spec):
+    raise ValueError(f"A new planting needs its regions and palette; '{name}' was not planted before")
+  regions, palette, seed, notOn = (spec[key] for key in ("regions", "palette", "seed", "notOn"))
   entries = requirePalette(palette)
   prisms = bridgeSweep.regionPrisms()
   known = {prism[0]: prism for prism in prisms}
@@ -164,10 +171,7 @@ def plant(name, regions, palette, seed=0, notOn=()):
     raise ValueError(f"notOn names no materials of the file: {sorted(set(notOn) - {material.name for material in bpy.data.materials})}")
   if not regions or set(regions) - set(known):
     raise ValueError(f"Name regions to plant; unknown: {sorted(set(regions) - set(known))}; regions: {sorted(known)}")
-  old = bpy.data.collections.get(name)
   if old is not None:
-    if plantingProperty not in old:
-      raise ValueError(f"'{name}' is a collection of another kind")
     if any(member.name == entry["source"] for member in old.objects for entry in entries):
       raise ValueError(f"A palette source stands in planting '{name}' itself, which planting replaces; keep the sources in a collection of their own")
     bpy.data.batch_remove(list(old.objects))
@@ -176,7 +180,7 @@ def plant(name, regions, palette, seed=0, notOn=()):
   surfaces = terrain.surfaces
   swim, water = bridgeMeshAccess.swimSurfaces(), waterTree()
   destination = bridgeObjects.targetCollection(name)
-  destination[plantingProperty] = json.dumps({"regions": regions, "palette": palette, "seed": seed, "notOn": list(notOn)})
+  destination[plantingProperty] = json.dumps(spec)
   depsgraph = bpy.context.evaluated_depsgraph_get()
   taken = []
   cells = {}
