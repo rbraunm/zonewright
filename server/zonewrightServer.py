@@ -3661,10 +3661,11 @@ sweepColumns = 3
 judgedPerSheet = 3
 
 
-async def renderEyes(context, views, facts=True):
-  """Perspective views rendered from one preview (bridgeSweep.renderViews): each one's render and, when asked for, facts, in order."""
+async def renderEyes(context, views, facts=True, sky=None):
+  """Perspective views rendered from one preview (bridgeSweep.renderViews), at the zone's own sky or a clock time {hour, minute,
+  weather}: each one's render and, when asked for, facts, in order."""
   zone = await callBridge(context, "getZoneProperties", {})
-  sky, emitters = await zoneSky(zone), await previewEmitterAssets()
+  sky, emitters = await viewSky(zone, sky), await previewEmitterAssets()
   folder = newRenderPath().with_suffix("")
   folder.mkdir()
   paths = [str(folder / f"{index:03d}.png") for index in range(len(views))]
@@ -3803,8 +3804,17 @@ async def passRenders(context, record):
   eyes = [view for view in record["views"] if "eye" in view]
   stood = (await callBridge(context, "standEyes", {"eyes": [view["eye"] for view in eyes]}))["views"]
   poses = {view["name"]: pose for view, pose in zip(eyes, stood, strict=True) if pose is not None}
-  seen = await renderEyes(context, [poses.get(view["name"], view["view"]) for view in record["views"]], facts=False)
-  return {view["name"]: result["outputPath"] for view, result in zip(record["views"], seen, strict=True)}
+  cameras = await callBridge(context, "getReviewCameras", {})
+  # A night camera is judged at night: views of one hour share a preview.
+  hours = {}
+  for view in record["views"]:
+    sky = keptSky(cameras, view["view"]["camera"]) if "camera" in view["view"] else None
+    hours.setdefault(json.dumps(sky), (sky, []))[1].append(view)
+  renders = {}
+  for sky, views in hours.values():
+    seen = await renderEyes(context, [poses.get(view["name"], view["view"]) for view in views], facts=False, sky=sky)
+    renders |= {view["name"]: result["outputPath"] for view, result in zip(views, seen, strict=True)}
+  return renders
 
 
 async def putBack(context, checkpoint, workFile):
@@ -3817,8 +3827,8 @@ async def putBack(context, checkpoint, workFile):
 @guardedTool()
 async def startPass(context: Context, goal: str, regions: list[str], cameras: list[str] = []):
   """Begin a pass: one goal, the regions it works in, and the zone as it stands kept as the candidate to beat. The pass is judged from
-  the last sweep's eyes in those regions, the named review cameras, and two eyes elsewhere (what a pass spoils outside its regions
-  counts), rendered now. Then work freely; keepVariant keeps a try and puts the start back for another, judgePass compares, endPass keeps
+  the last sweep's eyes in those regions, the named review cameras at the hours they keep, and two eyes elsewhere (what a pass spoils
+  outside its regions counts), rendered now. Then work freely; keepVariant keeps a try and puts the start back for another, judgePass compares, endPass keeps
   the winner or puts the start back. `goal` is the one large thing a player should see change ("the canyon walls read as banded cliffs"),
   not a list of fixes. The result says which regions stand lower than these: work there first unless there is a reason not to."""
   workFile = await openWorkFilePath(context, "startPass")

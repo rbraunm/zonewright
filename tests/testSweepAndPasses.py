@@ -177,3 +177,30 @@ def testAPassGoesFromTheSweepToTheJudgesPick(stageBlenderServer, tmp_path):
   assert ended["kept"] is True and ended["winner"] == "tower" and afterEnd is True
   assert reverted["kept"] is False and afterRevert is True
   assert [(entry["goal"], entry["ended"]["winner"]) for entry in history["passes"]] == [("a tower to steer by", "tower"), ("no tower", "start")]
+
+
+def testAPassSeesANightCameraAtNight(stageBlenderServer, tmp_path):
+  reference = stageBlenderServer.toolingRoot / "sweeps" / "reference"
+  measures = {"materials": 3, "largestMaterialShare": 0.6, "relief": 5, "massContrast": 8, "colorSpread": 8}
+  view, night = {"eye": [-200, -200, 12], "target": [120, 120, 40]}, {"hour": 1, "minute": 0}
+
+  async def steps(session):
+    await sweptScene(session, tmp_path)
+    await session.expectSuccess("setZoneProperties", {"sky": {"type": "default", "hour": 12, "minute": 0}})
+    await session.expectSuccess("saveReviewCamera", {"name": "noon", "note": "by day", "view": view})
+    await session.expectSuccess("saveReviewCamera", {"name": "late", "note": "by night", "view": view, "sky": night})
+    await session.expectSuccess("saveFile", {})
+    reference.mkdir(parents=True, exist_ok=True)
+    (reference / "zone.json").write_text(json.dumps({"views": [{"measures": measures}]}), encoding="utf-8")
+    await session.expectSuccess("sweepZone", {"perRegion": 1, "chooseAgain": True})
+    started = await session.expectSuccess("startPass", {"goal": "a goal", "regions": ["corner"], "cameras": ["noon", "late"]})
+    alone = (await session.expectSuccess("renderView", {"view": {"camera": "late"}, "guides": False}))["outputPath"]
+    await session.expectSuccess("endPass", {"ownerChose": "start"})
+    return started, alone
+
+  started, alone = stageBlenderServer.session(steps)
+  record = next(json.loads(path.read_text(encoding="utf-8")) for path in (stageBlenderServer.toolingRoot / "passes").glob("*/*.json") if started["pass"] in path.name)
+  pictures = {name: numpy.asarray(Image.open(path)).astype(float) for name, path in record["candidates"]["start"]["renders"].items()}
+  assert pictures["late"].mean() < 0.6 * pictures["noon"].mean()
+  # The pass draws smaller pictures than renderView, of the same light.
+  assert abs(pictures["late"].mean() - numpy.asarray(Image.open(alone)).mean()) < 1.5
