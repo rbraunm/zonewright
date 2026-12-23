@@ -389,6 +389,8 @@ def testLaneLabelsTheCourse(stageBlenderServer, tmp_path):
   # The pit is the floor wholly between its walls and the ledge's face.
   assert near(pitTrap["center"], [160, 55]) and pitTrap["area"] == columnsWithin(155, 165) * columnsWithin(50, 60) * cellSize ** 2
   assert near(slideTrap["center"], [-240 - slideRun / 2, 66])
+  # Every body's own height clears the pit, so each gets into all of it.
+  assert pitTrap["bodyArea"] == {name: pitTrap["area"] for name in every}
   assert near(byKind["viewRegion"][0]["center"], [120, -30]) and byKind["viewRegion"][0]["area"] == centersWithin(100, 140) * centersWithin(-40, -20) * cellSize ** 2
   # Each block top players never reach: every column holding some of it, alone or joined with floor beside it. The steep platform's top
   # stands alone, its ramp too near upright to leave squeeze floor under it. The banks, sized by the medium group's step and swim depth, join one problem with the

@@ -633,9 +633,9 @@ def describeGroup(kind, lane, planX, planY, height, regionIndex, regions, length
   return problem | ({"length": round(measure, 1)} if length else {"area": round(measure * lane.cellSize, 1)})
 
 
-def groupedProblems(kind, lane, selected, nodes, regionOfNode, regions, tags=None):
+def groupedProblems(kind, lane, selected, nodes, regionOfNode, regions, tags=None, bodies=None):
   """One problem per group of the selected nodes' columns; with tags ({body group: node mask}), each names the groups whose mask holds
-  any of its nodes."""
+  any of its nodes, and with bodies (the same) gives the area of it each group's mask holds as bodyArea."""
   chosen = numpy.flatnonzero(selected)
   if not len(chosen):
     return []
@@ -648,6 +648,8 @@ def groupedProblems(kind, lane, selected, nodes, regionOfNode, regions, tags=Non
     problem = describeGroup(kind, lane, planX, planY, nodes.height[part], regionOfNode[part], regions)
     if tags is not None:
       problem["groups"] = [name for name, mask in tags.items() if mask[part].any()]
+    if bodies is not None:
+      problem["bodyArea"] = {name: round(float(mask[part].sum()) * lane.cellSize ** 2, 1) for name, mask in bodies.items()}
     problems.append(problem)
   return problems
 
@@ -835,7 +837,7 @@ def analyse(lanes, description, shownGroup):
     if len(plot["reachedBy"]) < len(playerScale.groupNames):
       found = {"kind": "unreachedPlot", "plot": plot["name"], "center": plot["at"], "region": regionAt(regions, plot["at"])}
       problems["unreachedPlot"].append(judgedProblem(found, plot["reachedBy"], description))
-  problems["trap"] = groupedProblems("trap", lane, trapAny, shown, regionOfNode, regions, trapBy)
+  problems["trap"] = groupedProblems("trap", lane, trapAny, shown, regionOfNode, regions, trapBy, {name: trapBy[name] & fullBy[name] for name in playerScale.groupNames})
   problems["viewRegion"] = groupedProblems("viewRegion", lane, reachedAny & (nodeAccess == 1), shown, regionOfNode, regions, reachedBy)
   for line in zoneLines:
     if len(line["reachedBy"]) < len(playerScale.groupNames):
@@ -863,7 +865,8 @@ def analyse(lanes, description, shownGroup):
   if slivers:
     more["unreachedPlayFloorSlivers"] = {"count": len(slivers), "area": round(sum(problem["area"] for problem in slivers), 1), "under": smallest}
   for kind in problemKinds:
-    found = sorted(problems[kind], key=lambda problem: -problem.get("area", problem.get("length", 0)))
+    # A trap no body fits into comes after every one that takes one in.
+    found = sorted(problems[kind], key=lambda problem: (-max(problem.get("bodyArea", {"": 0}).values()), -problem.get("area", problem.get("length", 0))))
     listed += found[:problemsListed]
     if len(found) > problemsListed:
       rest = found[problemsListed:]

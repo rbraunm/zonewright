@@ -4729,7 +4729,9 @@ async def fillPockets(
   removed = (await callBridge(context, "clearPocketFills", {}))["removed"] if anew else []
   lanes, _, laneStatus, seconds = await sceneLaneOnly(context)
   holes = await anyio.to_thread.run_sync(pocketFills.openHoles, lanes, least)
-  shut = {group: round(float(((lane.read("state") & playerReach.trapState) != 0).sum()) * lane.cellSize ** 2) for group, lane in lanes.items()}
+  # What each group's own body gets into, as mapReach's bodyArea has it.
+  own = playerReach.trapState | playerReach.reachedFullState
+  shut = {group: round(float(((lane.read("state") & own) == own).sum()) * lane.cellSize ** 2) for group, lane in lanes.items()}
   chosen = [hole for hole in holes if hole["area"] <= largest]
   laid = (await callBridge(context, "buildPocketFills", {
     "name": name, "fills": chosen, "material": material, "crestMaterial": crestMaterial, "worldUnitsPerRepeat": worldUnitsPerRepeat, "seed": seed,
@@ -4775,7 +4777,7 @@ async def mapReach(
   its problem (ringed in the middle of the view) from a clear sight framing it, the eye raised no more than it must be and turned from
   the reached floor nearest it, labelled with its number and kind; and the plan. The JSON gives first the problems, numbered, each with
   its kind, center, extent, area or length, region, and the groups it concerns: leaks (voidEdge, belowUnderworld, noneRegion,
-  outsideRegions; any group's lane), disconnectedEntry, unreachedPlot, trap, viewRegion, unreachedZoneLine, unreachedSwim,
+  outsideRegions; any group's lane), disconnectedEntry, unreachedPlot, trap (bodyArea the part of it each group's own body gets into, 0 where only something thinner fits), viewRegion, unreachedZoneLine, unreachedSwim,
   unreachedPlayFloor, and undecidedWater (a pool or river without swim boxes whose bed is walked); a problem some groups pass and others
   do not is judged against the groups its region (else the zone) is built for: verdict "fails" where a group it is built for fails it
   (a game export refuses a disconnected entry or an unreached plot so), "finding" where only other groups do, with failingGroups and
