@@ -31,6 +31,8 @@ leadingDigits = re.compile(r"^ATP_([0-9]*)_?(.*)$", re.IGNORECASE)
 targetCoordinates = ("x", "y", "z")
 targetKeys = ("zone",) + targetCoordinates + ("headingDegrees",)
 keep = "keep"
+# Upright walls across a gap under rock that leads into a trap (pocketFills).
+gapKind = "gap"
 turnTolerance = 1e-9
 
 
@@ -184,6 +186,8 @@ def describeBoundary(boundary):
     outline = numpy.array(spec["outline"])
     ends = numpy.roll(outline, -1, axis=0)
     described |= {"outline": spec["outline"], "height": spec["height"], "area": round(float(abs((outline[:, 0] * ends[:, 1] - ends[:, 0] * outline[:, 1]).sum()) / 2), 1)}
+  elif spec["kind"] == gapKind:
+    described["length"] = spec["length"]
   if not isAuthored(boundary):
     described["clientContent"] = boundary[bridgeMeshAccess.clientContentProperty]
   return described
@@ -395,7 +399,7 @@ def boundaryArrays(boundary, depsgraph):
   """A boundary's evaluated triangles in world space as the terrain takes them: no material, no texture coordinates, not passable; a
   wall's twice, facing each way."""
   positions, triangles = bridgeMeshAccess.meshFaces(boundary, depsgraph)[:2]
-  if readSpec(boundary, bridgeMeshAccess.boundaryProperty)["kind"] == "wall":
+  if readSpec(boundary, bridgeMeshAccess.boundaryProperty)["kind"] in ("wall", gapKind):
     # The client's own walls are single triangles facing the play area (Highpass Hold's, and over 99% of the vertical ones in its EQG
     # zones), and whether its collision lets a player through a wall met from behind is untraced. A wall here faces left of its path,
     # which on an open path can be away from the play area, so it goes in facing both ways and blocks from either side.

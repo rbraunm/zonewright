@@ -45,3 +45,28 @@ def testFillsCloseWhatPlayersCannotLeave(stageBlenderServer, tmp_path):
   # Anew, the one there was is taken away and laid again, now in the rock the cliff near it has at
   # that height.
   assert anew["removed"] == ["pocketRock1"] and len(anew["laid"]) == 1 and {face["material"] for face in rock["faces"]} == {"rock"}
+
+
+def testAGapUnderRockThatLeadsIntoATrapIsWalledOff(stageBlenderServer, tmp_path):
+  async def steps(session):
+    await stepScene(session, tmp_path)
+    await session.expectSuccess("setZoneProperties", environment | {"safePoint": [0, 180, 120, 0]})
+    await session.expectSuccess("runPython", {"code": holes})
+    # A slab over the whole shaft, 12 over the plateau: players walk in under it.
+    await session.expectSuccess("createPrimitive", {"name": "slab", "kind": "cube", "size": [200, 90, 10], "location": [0, 115, 132], "collection": "terrain"})
+    await session.expectSuccess("assignMaterial", {"objectName": "slab", "materialName": "rock"})
+    closed = await session.expectSuccess("fillPockets", {"largest": 10000, "material": "rockDark"})
+    walked = await session.expectSuccess("walkRoute", {"path": [[0, 180, 120], [0, 85, 120]]})
+    listed = await session.expectSuccess("getBoundaries", {})
+    again = await session.expectSuccess("fillPockets", {"largest": 10000, "material": "rockDark"})
+    anew = await session.expectSuccess("fillPockets", {"largest": 10000, "material": "rockDark", "anew": True})
+    return closed, walked, listed, again, anew
+
+  closed, walked, listed, again, anew = stageBlenderServer.session(steps)
+  # Round the shaft's rims, 120 by 50 where the plateau breaks off.
+  (wall,) = [one for one in closed["walls"] if abs(one["center"][0]) < 20]
+  assert closed["laid"] == [] and 280 < wall["length"] < 420 and abs(wall["center"][1] - 115) < 8
+  assert walked["passingGroups"] == [] and all(group["problems"][0]["kind"] == "blocked" for group in walked["groups"].values())
+  assert [(one["kind"], one["length"]) for one in listed["boundaries"] if one["name"] == wall["name"]] == [("gap", wall["length"])]
+  assert again["walls"] == [] and again["shutInBefore"]["small"] < closed["shutInBefore"]["small"] - 3000
+  assert wall["name"] in anew["removed"] and anew["walls"][0]["name"] == "pocketRockGap1"

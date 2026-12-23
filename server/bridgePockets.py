@@ -1,6 +1,7 @@
 """Rock laid over the holes that standing rock leaves, where players drop in and are shut in: the slot between a cliff's crest and the
 ground's wall, a crack where two cliffs meet, a shaft behind a scarp. pocketFills finds them in the lanes and hangs a surface between
-their rims; this makes it rock like the rock round it. Runs under Blender's Python."""
+their rims; this makes it rock like the rock round it. The gaps under rock that lead into the same places get invisible walls. Runs
+under Blender's Python."""
 import json
 import math
 import random
@@ -11,6 +12,7 @@ import mathutils.bvhtree
 import mathutils.geometry
 import numpy
 
+import bridgeBoundaries
 import bridgeCliffs
 import bridgeExport
 import bridgeObjects
@@ -110,8 +112,25 @@ def buildPocketFills(name, fills, material, crestMaterial, worldUnitsPerRepeat, 
   return {"laid": laid}
 
 
+def buildGapWalls(name, gaps):
+  """A boundary across each gap, named name1 on past those there are."""
+  walls, number = [], 1
+  for gap in gaps:
+    positions, faces = [], []
+    for x1, y1, x2, y2, bottom, top in gap["walls"]:
+      first = len(positions)
+      positions += [(x1, y1, bottom), (x1, y1, top), (x2, y2, top), (x2, y2, bottom)]
+      faces.append(tuple(range(first, first + 4)))
+    while f"{name}{number}" in bpy.data.objects:
+      number += 1
+    boundary = bridgeBoundaries.linkBoundary(f"{name}{number}", None, positions, faces, {"kind": bridgeBoundaries.gapKind, "length": gap["length"]})
+    boundary[pocketProperty] = json.dumps({"center": gap["center"]})
+    walls.append({"name": boundary.name, "center": gap["center"], "length": gap["length"], "pieces": len(faces)})
+  return {"walls": walls}
+
+
 def clearPocketFills():
-  """Take every fill away; their names."""
+  """Take every fill and gap wall away; their names."""
   gone = [owner for owner in bpy.context.scene.objects if pocketProperty in owner]
   names, meshes = [owner.name for owner in gone], [owner.data for owner in gone]
   bpy.data.batch_remove(gone)
@@ -121,5 +140,6 @@ def clearPocketFills():
 
 commands = {
   "buildPocketFills": (buildPocketFills, True),
+  "buildGapWalls": (buildGapWalls, True),
   "clearPocketFills": (clearPocketFills, True),
 }

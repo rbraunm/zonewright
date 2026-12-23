@@ -4717,9 +4717,10 @@ async def fillPockets(
   it, a crack where two cliffs meet, a shaft behind a scarp. The lanes are mapped (as mapReach maps them), and over every trap of at
   least `least` in area whose floor shows from the sky a surface of rock is hung between the hole's rims, lower than none of them, so
   whoever lands on it walks off; in the material of the cliff nearest it, or the one given. A hole larger than `largest` is a place, not
-  a crack: it is left and listed under tooLarge, to be given a way out. The rest that shuts players in lies under rock they get under
-  some other way: mapReach shows it. Look at the fills (each its own terrain mesh, name1 on), and run it again to see that nothing new
-  is found; anew takes all earlier fills away first, as after building cliffs again. bakeShade after."""
+  a crack: it is left and listed under tooLarge, to be given a way out. A gap under rock that leads into a trap (behind an overhang, at a
+  cliff's open end) gets an invisible wall instead (getBoundaries lists them, named nameGap1 on). Look at the fills (each its own
+  terrain mesh, name1 on), and run it again to see that nothing new is found; anew takes all earlier fills and gap walls away first, as
+  after building cliffs again. bakeShade after."""
   removed = (await callBridge(context, "clearPocketFills", {}))["removed"] if anew else []
   lanes, _, laneStatus, seconds = await sceneLaneOnly(context)
   holes = await anyio.to_thread.run_sync(pocketFills.openHoles, lanes, least)
@@ -4728,8 +4729,10 @@ async def fillPockets(
   laid = (await callBridge(context, "buildPocketFills", {
     "name": name, "fills": chosen, "material": material, "crestMaterial": crestMaterial, "worldUnitsPerRepeat": worldUnitsPerRepeat, "seed": seed,
   }))["laid"] if chosen else []
+  gaps = await anyio.to_thread.run_sync(pocketFills.openGaps, lanes, least)
+  walls = (await callBridge(context, "buildGapWalls", {"name": f"{name}Gap", "gaps": gaps}))["walls"] if gaps else []
   return {
-    "laid": laid, "triangles": sum(fill["triangles"] for fill in laid), "tooLarge": [{key: hole[key] for key in ("center", "area", "deepest")} for hole in holes if hole["area"] > largest],
+    "laid": laid, "walls": walls, "triangles": sum(fill["triangles"] for fill in laid), "tooLarge": [{key: hole[key] for key in ("center", "area", "deepest")} for hole in holes if hole["area"] > largest],
     "removed": removed, "shutInBefore": shut, "laneState": {"status": laneStatus, "seconds": seconds},
   }
 
