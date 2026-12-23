@@ -12,6 +12,7 @@ import numpy
 
 import bridgeCliffs
 import bridgeExport
+import bridgeFrontages
 import bridgeHousing
 import bridgeMeshAccess
 import bridgeObjects
@@ -32,9 +33,9 @@ chip = (0.07, 0.4)
 rootDepth = 4.0
 blockLength = 14.0
 seatAbove, seatBelow = 60.0, 160.0
-# Ground steeper than this under a ledge is a wall, and a ledge whose ground falls further than this from end to end would hang.
-levelest, deepestFall = 0.55, 14.0
-plotMargin = 6.0
+# A ledge whose ground falls further than this from end to end, or this share of its length, would hang.
+deepestFall, steepestFall = 14.0, 0.18
+plotMargin, frontMargin = 6.0, 6.0
 # In a cave ledges lie along its walls: this share of its half width is left open down the middle.
 caveMiddle = 0.55
 # The rock over a floor is looked for from this far off its line, this high over the floor there.
@@ -112,7 +113,7 @@ class Spots:
   def __init__(self, ground, owner):
     self.wall = bridgeCliffs.Wall(ground)
     self.plots = [bridgeHousing.footprint(plot, plotMargin) for plot in bridgeHousing.plotObjects()]
-    self.fronts = [front for front in bridgeCliffs.frontages()]
+    self.fronts = bridgeFrontages.standing(frontMargin)
     self.ways = bridgeCliffs.openings(ground, self.wall, caveMiddle)
     self.swim, self.surfaces = bridgeMeshAccess.swimSurfaces(), bridgeMeshAccess.PlayerSurfaces()
 
@@ -123,7 +124,7 @@ class Spots:
     heights = [self.wall.heightUnder(*point, near + seatAbove, seatAbove + seatBelow) for point in points]
     if any(height is None for height in heights):
       return None, "no ground"
-    if max(heights) - min(heights) > deepestFall:
+    if max(heights) - min(heights) > max(deepestFall, steepestFall * length):
       return None, "too steep"
     if any(bridgeSweep.insideOutline(*point, plot) for plot in self.plots for point in points):
       return None, "a plot"

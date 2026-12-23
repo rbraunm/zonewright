@@ -519,6 +519,24 @@ def frontageDefinition(name, existing, given):
   return definition
 
 
+def facings(corners, facing):
+  """The way each leg of a front's line looks."""
+  runs = [(second - first) / numpy.linalg.norm(second - first) for first, second in zip(corners, corners[1:])]
+  return [numpy.array([run[1], -run[0]]) * (1 if facing == "right" else -1) for run in runs]
+
+
+def standing(margin):
+  """The ground each front of the scene and its apron stand on, `margin` past the apron, as (outline, bottom, top)."""
+  found = []
+  for owner in bpy.context.scene.objects:
+    if frontageProperty in owner:
+      record = json.loads(owner[frontageProperty])
+      corners = [numpy.array(point, dtype=float) for point in record["path"]]
+      near = record["apron"] + record["steps"] * stairTread + margin
+      found.append((outline(corners, facings(corners, record["facing"]), near, record["depth"]), record["floor"] - record["foot"], record["top"]))
+  return found
+
+
 def outline(corners, normals, near, far):
   """The ground a front covers, from `near` out of its line to `far` behind it."""
   return [point.tolist() for point in offsetLine(corners, normals, -near) + offsetLine(corners, normals, far)[::-1]]
@@ -557,10 +575,7 @@ def buildFrontage(name, given):
   definition = frontageDefinition(name, existing, given)
   storeys = requireStorys(definition["storeys"], definition["depth"])
   corners = [numpy.array(point, dtype=float) for point in definition["path"]]
-  normals = []
-  for first, second in zip(corners, corners[1:]):
-    run = (second - first) / numpy.linalg.norm(second - first)
-    normals.append(numpy.array([run[1], -run[0]]) * (1 if definition["facing"] == "right" else -1))
+  normals = facings(corners, definition["facing"])
   apronEdge = definition["apron"] + definition["steps"] * stairTread
   ground = outline(corners, normals, max(apronEdge, max(bay["out"] for bay in storeys[0]["bays"])), 0.0)
   covered = [plot.name for plot in bridgeHousing.plotObjects() if overlap(ground, bridgeHousing.footprint(plot, 0.0))]
