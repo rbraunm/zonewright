@@ -187,6 +187,28 @@ def testParapetsStopWhereTheFrontTurns(stageBlenderServer, tmp_path):
   assert caps and not [center for center in caps if center[1] > 4 or abs(center[0]) > 64 and center[1] > -55]
 
 
+def testNoTwoFacesShareAPlaceWhereTheFrontTurns(stageBlenderServer, tmp_path):
+  turning = {**front, "name": "tower", "path": [[-20, 0], [-20, -40], [20, -40], [20, 0]], "facing": "right", "depth": 19.9, "storeys": [
+    {"bays": ["window", "window", {"kind": "door", "out": 2}, {"kind": "window", "rise": 6}, "window", "window"]}]}
+
+  async def steps(session):
+    await frontScene(session, tmp_path)
+    await session.expectSuccess("buildFrontage", turning)
+    return (await session.expectSuccess("runPython", {"code": "objectName = 'tower'" + readFront}))["result"]
+
+  mesh = stageBlenderServer.session(steps)
+  vertices, shared = numpy.array(mesh["vertices"]), []
+  for x in (-20, 20):
+    boxes = []
+    for face in mesh["faces"]:
+      corners = vertices[face["vertices"]]
+      if (abs(corners[:, 0] - x) < 0.01).all():
+        boxes.append((corners[:, 1].min(), corners[:, 1].max(), corners[:, 2].min(), corners[:, 2].max()))
+    assert boxes
+    shared += [(a, b) for index, a in enumerate(boxes) for b in boxes[index + 1:] if min(a[1], b[1]) - max(a[0], b[0]) > 0.5 and min(a[3], b[3]) - max(a[2], b[2]) > 0.5]
+  assert shared == []
+
+
 def testAStoreyOverAGapStandsOnTheRoofTheGapIsOpenOn(stageBlenderServer, tmp_path):
   given = front | {"name": "stack", "path": [[-60, -60], [60, -60]], "facing": "right", "depth": 90, "storeys": [
     {"height": 30, "parapet": 0, "bays": ["wall"] * 6}, {"height": 30, "setBack": 20, "parapet": 0, "bays": ["wall", "wall", {"kind": "gap", "width": 40}, "wall", "wall"]}, {"height": 30, "setBack": 20, "parapet": 0, "bays": ["wall"] * 6}]}

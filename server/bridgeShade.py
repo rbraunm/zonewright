@@ -22,7 +22,8 @@ glowSourcesProperty = "zonewrightGlowSources"
 shadeProperty = "zonewrightShadeBaked"
 # The share of a baked light that reaches a face edge on to it, as light thrown about a room does.
 glowWrap = 0.3
-nudge = 0.6
+# Past the stone round an opening (bridgeFrontages.ringOut), which covers the corners of the wall it stands on.
+nudge = 0.9
 cornerDraw = 0.3
 
 

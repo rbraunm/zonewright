@@ -319,9 +319,26 @@ def buildBay(front, bay, u0, u1, z0, top, base, storey):
   return lights
 
 
-def buildStorey(faces, leg, bays, marks, z0, bases, storey, depth, joined=(False, False)):
-  """One storey along one leg, each bay built up from its base, joined to another leg at its start or its end; returns the lights its
-  openings hold, each a place and a size."""
+def turnsOutward(leg, following):
+  """Whether the line turns away from the side it faces where one leg goes on into the next: an outer corner, their masses overlapping."""
+  return float(numpy.dot(following.along, leg.outward)) < -0.01
+
+
+def meeting(legs, laid, tops, place):
+  """What each end of a leg meets: (whether another leg goes on from it, the top of the bay round an outer corner or None)."""
+  ends = []
+  for other, bay, first in ((place - 1, -1, True), (place + 1, 0, False)):
+    if not 0 <= other < len(legs):
+      ends.append((False, None))
+      continue
+    outer = turnsOutward(legs[other], legs[place]) if first else turnsOutward(legs[place], legs[other])
+    ends.append((True, tops[other][bay] if outer and laid[other][0][bay]["kind"] != "gap" else None))
+  return ends
+
+
+def buildStorey(faces, leg, bays, marks, z0, bases, storey, depth, ends):
+  """One storey along one leg, each bay built up from its base; ends is what the leg meets at its start and its end (meeting); returns the
+  lights its openings hold, each a place and a size."""
   front, lights, parapet = Front(faces, leg), [], storey["parapet"]
   tops = [z0 + storey["height"] + bay["rise"] for bay in bays]
   for index, (bay, u0, u1, top) in enumerate(zip(bays, marks, marks[1:], tops)):
@@ -349,14 +366,26 @@ def buildStorey(faces, leg, bays, marks, z0, bases, storey, depth, joined=(False
       beside = bays[neighbour] if 0 <= neighbour < len(bays) and bays[neighbour]["kind"] != "gap" else None
       # How far back this bay's side stands open, below its neighbour's top and over it.
       openTo = -depth if beside is None else min(beside["out"], d)
-      front.side(u, d, openTo, base, top, "wall", onRight)
+      joined, roundTop = ends[onRight] if index == (len(bays) - 1 if onRight else 0) else (False, None)
+      if roundTop is None:
+        front.side(u, d, openTo, base, top, "wall", onRight)
+      else:
+        # Behind the line the side lies in the next leg's own wall and would show through it.
+        if d > 0:
+          front.side(u, d, 0.0, base, top, "wall", onRight)
+        if top - roundTop - parapet > 0.1:
+          front.side(u, min(d, 0.0), -depth, roundTop + parapet, top, "wall", onRight)
       if beside is not None and top - tops[neighbour] > 0.1:
         front.side(u, openTo, -depth, tops[neighbour], top, "wall", onRight)
         openTo = -depth
       if parapet > 0 and not stepped:
-        # Where the line turns, the next leg's parapet goes on from here: this one ends in a post and does not run back over the roof.
-        corner = joined[0] and index == 0 and not onRight or joined[1] and index == len(bays) - 1 and onRight
-        front.parapetReturn(u, d, d - 2 * parapetThickness if corner else min(openTo, d - parapetThickness), top, top + parapet, onRight)
+        # Where the line turns, the next leg's parapet goes on from here: this one ends in a post, at an outer corner in the next one's own
+        # face, and does not run back over the roof.
+        back = min(openTo, d - parapetThickness)
+        if joined:
+          back = d - 2 * parapetThickness if roundTop is None or top - roundTop > 0.1 else 0.0
+        if back < d:
+          front.parapetReturn(u, d, back, top, top + parapet, onRight)
   galleries(front, bays, marks, z0, tops)
   return lights
 
@@ -618,9 +647,10 @@ def buildFrontage(name, given):
     back += storey["setBack"]
     footings.append(floor - (0.0 if index else definition["foot"]))
     z0 = floor + (floorLift if index else 0.0)
+    tops = [[z0 + storey["height"] + bay["rise"] for bay in bays] for bays, _ in laid[index]]
     for place, (leg, (bays, marks)) in enumerate(zip(legs, laid[index])):
       bases = [standsFrom(laid, footings, index, place, u0, u1) for u0, u1 in zip(marks, marks[1:])]
-      lights += buildStorey(faces, leg, bays, marks, z0, bases, storey, definition["depth"] - back, (place > 0, place < len(legs) - 1))
+      lights += buildStorey(faces, leg, bays, marks, z0, bases, storey, definition["depth"] - back, meeting(legs, laid[index], tops, place))
       if index == 0:
         buildApron(faces, leg, z0, definition)
     floors.append(z0)
