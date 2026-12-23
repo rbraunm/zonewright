@@ -19,11 +19,12 @@ testDomain = 77
 
 def configuredHost():
   try:
-    from facetClient.inventory import defaultInventoryPath, loadInventory
+    from facetClient.inventory import loadInventory
+    from facetClient.labSettings import inventoryPath
     from facetClient.secretStore import SecretStoreUnreachableError, hasSecret
   except ImportError:
     return None
-  host = loadInventory(defaultInventoryPath).get(ledger.hostName)
+  host = loadInventory(inventoryPath()).get(ledger.hostName)
   if host is None:
     return None
   try:

@@ -2443,15 +2443,16 @@ class Ledger:
 def openServer(host=hostName):
   """The Server for a host of facet's inventory: claudeperidot for every ledger command; zoneDeploy's read-only slot reads
   also reach Peridot."""
-  from facetClient.inventory import InventoryError, defaultInventoryPath, loadInventory
+  from facetClient.inventory import InventoryError, loadInventory
+  from facetClient.labSettings import LabSettingsError, inventoryPath
   from facetClient.sshConnection import SSHConnection
-  inventoryPath = defaultInventoryPath
   try:
-    hosts = loadInventory(inventoryPath)
-  except (InventoryError, OSError) as error:
-    raise LedgerError(f"facet's inventory {inventoryPath} cannot be used: {error}") from error
+    path = inventoryPath()
+    hosts = loadInventory(path)
+  except (InventoryError, LabSettingsError, OSError) as error:
+    raise LedgerError(f"facet's inventory cannot be used: {error}") from error
   if host not in hosts:
-    raise LedgerError(f"{host} is not in {inventoryPath}: enroll it in facet first")
+    raise LedgerError(f"{host} is not in {path}: enroll it in facet first")
   return Server(SSHConnection(hosts[host]))
 
 
