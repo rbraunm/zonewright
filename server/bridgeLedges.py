@@ -30,17 +30,21 @@ stepIn, slabTilt = (0.16, 0.36), 0.04
 # A slab's upper edge is broken off this far in and down, as a share of its size and of its own height over the slab below.
 chip = (0.07, 0.4)
 rootDepth = 4.0
+blockLength = 14.0
 seatAbove, seatBelow = 60.0, 160.0
 # Ground steeper than this under a ledge is a wall, and a ledge whose ground falls further than this from end to end would hang.
 levelest, deepestFall = 0.55, 14.0
 plotMargin = 6.0
-# A built cliff's face is looked for from this far off, this high over its floor.
-footLook, footHeight = 170.0, 5.0
+# In a cave ledges lie along its walls: this share of its half width is left open down the middle.
+caveMiddle = 0.55
+# The rock over a floor is looked for from this far off its line, this high over the floor there.
+footLook, footHeight = 90.0, 6.0
 
 
 def slabOutline(generator, length, width):
   """An irregular outline about its middle, long along x, with a few straight breaks as bedded rock splits."""
-  count = generator.randint(8, 12)
+  # A fallen block needs few corners.
+  count = generator.randint(5, 6) if length < blockLength else generator.randint(8, 11)
   turns = sorted(generator.uniform(-0.2, 0.2) + 2 * math.pi * index / count for index in range(count))
   return numpy.array([[math.cos(turn) * length / 2 * generator.uniform(0.78, 1.08), math.sin(turn) * width / 2 * generator.uniform(0.78, 1.08)] for turn in turns])
 
@@ -109,7 +113,7 @@ class Spots:
     self.wall = bridgeCliffs.Wall(ground)
     self.plots = [bridgeHousing.footprint(plot, plotMargin) for plot in bridgeHousing.plotObjects()]
     self.fronts = [front for front in bridgeCliffs.frontages()]
-    self.ways = bridgeCliffs.openings(ground, self.wall)
+    self.ways = bridgeCliffs.openings(ground, self.wall, caveMiddle)
     self.swim, self.surfaces = bridgeMeshAccess.swimSurfaces(), bridgeMeshAccess.PlayerSurfaces()
 
   def floors(self, middle, angle, length, near):
@@ -163,26 +167,36 @@ def ledgesDefinition(name, existing, given):
 
 
 class CliffFoot:
-  """How far a built cliff's face stands out from the line it was built along, at the height of a ledge at its foot."""
+  """Where the floor meets the rock along a built cliff's line: the first thing a level look across the floor meets, the cliff or the
+  ground's own wall."""
 
-  def __init__(self, cliff, level):
+  def __init__(self, cliff, wall):
+    self.wall, self.matrix = wall, cliff.matrix_world.inverted()
     self.tree = mathutils.bvhtree.BVHTree.FromObject(cliff, bpy.context.evaluated_depsgraph_get())
-    self.matrix, self.level = cliff.matrix_world.inverted(), level
+
+  def floorBeside(self, point, out):
+    return self.wall.heightUnder(*(point + out * footLook), bridgeCliffs.skyHeight, 1e5)
 
   def standsOut(self, point, out):
-    start = mathutils.Vector((*(point + out * footLook), self.level + footHeight))
-    hit = self.tree.ray_cast(self.matrix @ start, self.matrix.to_3x3() @ mathutils.Vector((*-out, 0)), 2 * footLook)
-    return None if hit[0] is None else footLook - hit[3]
+    """How far from the line the floor ends on a side, and its height there, or None where nothing rises from it."""
+    floor = self.floorBeside(point, out)
+    if floor is None:
+      return None
+    start = (*(point + out * footLook), floor + footHeight)
+    met = [hit[0] for hit in [self.wall.cast(start, (*-out, 0), 2 * footLook)] if hit is not None]
+    hit = self.tree.ray_cast(self.matrix @ mathutils.Vector(start), self.matrix.to_3x3() @ mathutils.Vector((*-out, 0)), 2 * footLook)
+    met += [] if hit[0] is None else [hit[3]]
+    return (footLook - min(met), floor) if met else None
 
-
-def openSide(ground, record):
-  """The side of a cliff's line its floor lies on: a butte's outside, or away from the wall."""
-  if record["outline"]:
-    points = numpy.array(record["outline"], dtype=float)
-    area = float((points[:, 0] * numpy.roll(points[:, 1], -1) - numpy.roll(points[:, 0], -1) * points[:, 1]).sum())
-    return "right" if area > 0 else "left"
-  wall = record["side"] or bridgeCliffs.risingSide(ground, record["path"])
-  return "left" if wall == "right" else "right"
+  def openSide(self, points):
+    """The side its floor lies on: the lower one."""
+    heights = {"left": [], "right": []}
+    for start, end in zip(points, points[1:]):
+      along = (end - start) / numpy.linalg.norm(end - start)
+      for side in heights:
+        floor = self.floorBeside((start + end) / 2, numpy.array([along[1], -along[0]]) * sides[side][0])
+        heights[side].append(math.inf if floor is None else floor)
+    return min(heights, key=lambda side: float(numpy.median(heights[side])))
 
 
 def linePoints(path):
@@ -234,8 +248,8 @@ def buildLedges(name, given):
     foot, side = None, definition["side"] or "both"
     if isinstance(definition["path"], str):
       cliff = bpy.data.objects[definition["path"]]
-      foot = CliffFoot(cliff, level)
-      side = definition["side"] or openSide(ground, json.loads(cliff[bridgeCliffs.cliffProperty]))
+      foot = CliffFoot(cliff, spots.wall)
+      side = definition["side"] or foot.openSide(points)
     for side in sides[side]:
       along = generator.uniform(0, definition["spacing"][1])
       while along < marks[-1]:
@@ -249,17 +263,17 @@ def buildLedges(name, given):
         length *= generator.uniform(0.7, 1.0)
         height = definition["height"][0] + (1 - share) * generator.random() * (definition["height"][1] - definition["height"][0])
         middle = points[leg] + tangent * (along - marks[leg])
-        stands = 0.0 if foot is None else foot.standsOut(middle, out)
-        if stands is None:
+        met = (0.0, level) if foot is None else foot.standsOut(middle, out)
+        if met is None:
           along += generator.uniform(*definition["spacing"])
           continue
-        middle = middle + out * (reach + stands)
+        middle, near = middle + out * (reach + met[0]), met[1]
         angle = math.atan2(tangent[1], tangent[0]) + generator.uniform(-0.35, 0.35)
-        if lay(middle, angle, length, height, level):
+        if lay(middle, angle, length, height, near):
           for _ in range(generator.randint(*definition["blocks"])):
             turn, far = generator.uniform(0, 2 * math.pi), length * generator.uniform(0.55, 1.1)
             size = length * generator.uniform(0.12, 0.3)
-            lay(middle + numpy.array([math.cos(turn), math.sin(turn)]) * far, generator.uniform(0, math.pi), size, max(1.0, size * generator.uniform(0.25, 0.6)), level)
+            lay(middle + numpy.array([math.cos(turn), math.sin(turn)]) * far, generator.uniform(0, math.pi), size, max(1.0, size * generator.uniform(0.25, 0.6)), near)
         along += generator.uniform(*definition["spacing"])
   if not rock.faces:
     raise ValueError(f"No ledge found a place: {refused}")

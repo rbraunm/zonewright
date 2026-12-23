@@ -196,8 +196,9 @@ def traceFoot(ground, trace):
   return [[round(float(x), 1), round(float(y), 1)] for x, y in kept]
 
 
-def openings(ground, wall):
-  """Where the wall must stay open: ([points, half width]) of each graded way on the ground and each cave's runs."""
+def openings(ground, wall, cavesShare=1.0):
+  """Where the wall must stay open: ([points, half width]) of each graded way on the ground and each cave's runs, a cave's to a share of
+  its half width."""
   ways, top = [], max((ground.matrix_world @ mathutils.Vector(corner)).z for corner in ground.bound_box) + 10
   for feature in bridgeGrading.definedFeatures(ground):
     if feature["kind"] == bridgeGrading.routeKind:
@@ -209,7 +210,7 @@ def openings(ground, wall):
   for name, record in bridgeCaveData.caves(ground).items():
     for line in bridgeCaves.recordedLines(name, record).values():
       floors, _, widths, _ = line.at(line.samples(20.0))
-      ways.append((numpy.asarray(floors, dtype=float), float(numpy.max(widths)) / 2))
+      ways.append((numpy.asarray(floors, dtype=float), cavesShare * float(numpy.max(widths)) / 2))
   return ways
 
 
