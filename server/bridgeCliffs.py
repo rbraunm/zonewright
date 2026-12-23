@@ -503,6 +503,10 @@ def buildFace(definition, ground):
   behind = numpy.array([backing.rimHeight(index) for index in range(len(marks))])
   columnRim = numpy.array([numpy.median(behind[columnOf == column]) for column in range(columnCount)])
   columnRim = numpy.array([numpy.median(columnRim[max(0, column - 2):column + 3]) for column in range(columnCount)])
+  # Plots on the land behind the rim: the crest ends before them and stands no higher than their ground, or it would roof them.
+  high = [] if loop else [(corners, plot.matrix_world.translation.z) for plot in bridgeHousing.plotObjects() if plot.matrix_world.translation.z > bottom + 0.4 * (top - bottom) for corners in [bridgeHousing.footprint(plot, 5.0)] if near(corners)]
+  limits = [crestLimit(high, plan[index] + normal[index] * stand[index], normal[index], backing.rim[index] - stand[index]) if high else None for index in range(len(marks))]
+  columnLevel = {column: min(limits[index][1] for index in range(len(marks)) if columnOf[index] == column and limits[index] is not None) for column in {int(columnOf[index]) for index in range(len(marks)) if limits[index] is not None}}
   opened = clear <= 0
   if loop and opened.any():
     raise ValueError(f"A graded way or a cave runs into the butte near {[round(float(value)) for value in plan[int(opened.argmax())]]}; draw it clear of them")
@@ -519,6 +523,7 @@ def buildFace(definition, ground):
     if column in pinnacle and math.isfinite(columnRim[column]):
       tall = max(tall, min(columnRim[column], top) + pinnacle[column])
     tall -= cleft.get(column, 0.0) * (tall - bottom)
+    tall = min(tall, columnLevel.get(column, math.inf))
     highest = bottom + (tall - bottom) * columnTaper[column]
     # A joint follows the blocks beside it.
     shift = bedShift[column] + (blockShift[block] if block >= 0 else numpy.mean([blockShift[one] for one in beside]) if beside else 0.0)
@@ -550,6 +555,9 @@ def buildFace(definition, ground):
       grid[index, row] = (*(plan[index] + normal[index] * run), min(z, crest))
     # The crest runs back into the rock behind from the height its column ends at.
     grid[index, len(rows)] = backing.crestEnd(index, crest)
+    if limits[index] is not None:
+      back, level = limits[index]
+      grid[index, len(rows)] = (*(plan[index] + normal[index] * (stand[index] + back)), min(crest, level) - 1.5)
   # In a tight corner the lines of the face cross as they stand out from it; a point that falls behind the one before it stays with it.
   tangent = numpy.stack([-normal[:, 1], normal[:, 0]], axis=1)
   if ((plan[1:] - plan[:-1]) * tangent[1:]).sum() < 0:
@@ -648,6 +656,16 @@ def cliffDefinition(name, existing, given):
   else:
     path = [[float(x), float(y)] for x, y in path]
   return spec | {"path": path, "outline": outline, "side": side, "bottom": float(spec["bottom"]), "top": float(spec["top"]), "shape": shape}
+
+
+def crestLimit(plots, start, normal, rim):
+  """Where the crest over a line of the face must end for the first plot on the land behind it: (how far back, the plot's level), or
+  None where it runs over none."""
+  for run in numpy.arange(0.0, rim + crestTuck + 4.0, 4.0):
+    for corners, level in plots:
+      if bridgeSweep.insideOutline(*(start + normal * run), corners):
+        return max(run - 4.0, 0.0), level
+  return None
 
 
 def makeRoom(grid, fronts, plan, normal, stand, floors):
