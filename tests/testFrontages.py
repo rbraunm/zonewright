@@ -160,3 +160,45 @@ def testParapetsStopWhereTheFrontTurns(stageBlenderServer, tmp_path):
   # The caps of the parapets, over the roof at 28.5: along the three sides of the court, and none running back over the roofs behind.
   caps = [face["center"] for face in mesh["faces"] if abs(face["center"][2] - 32.5) < 1e-3 and face["normal"][2] > 0.99]
   assert caps and not [center for center in caps if center[1] > 4 or abs(center[0]) > 64 and center[1] > -55]
+
+
+def testAStoreyOverAGapStandsOnTheRoofTheGapIsOpenOn(stageBlenderServer, tmp_path):
+  given = front | {"name": "stack", "path": [[-60, -60], [60, -60]], "facing": "right", "depth": 90, "storeys": [
+    {"height": 30, "parapet": 0, "bays": ["wall"] * 6}, {"height": 30, "setBack": 20, "parapet": 0, "bays": ["wall", "wall", {"kind": "gap", "width": 40}, "wall", "wall"]}, {"height": 30, "setBack": 20, "parapet": 0, "bays": ["wall"] * 6}]}
+
+  async def steps(session):
+    await frontScene(session, tmp_path)
+    built = await session.expectSuccess("buildFrontage", given)
+    return built, (await session.expectSuccess("runPython", {"code": "objectName = 'stack'" + readFront}))["result"]
+
+  built, mesh = stageBlenderServer.session(steps)
+  corners = numpy.array(mesh["vertices"])
+  facing = [face for face in mesh["faces"] if face["normal"][1] < -0.99]
+  # The top storey's front lies 40 back of the lowest's, at y = -20: over the gap, 40 wide in the middle, it runs down to the first roof.
+  top = [face for face in facing if abs(face["center"][1] + 20) < 0.1]
+  assert built["triangles"] > 0 and corners[:, 2].max() > 90
+  assert min(face["center"][2] for face in top if abs(face["center"][0]) < 15) < 60
+  assert min(face["center"][2] for face in top if abs(face["center"][0]) > 45) > 60
+
+
+def testFlightsZigzagUpThroughPassages(stageBlenderServer, tmp_path):
+  wall = lambda width: {"kind": "wall", "width": width}
+  flight = {"kind": "stairs", "width": 18}
+  storeys = [
+    {"height": 32, "bays": [flight, wall(16), wall(34), wall(20)]}, {"height": 32, "setBack": 21, "bays": ["passage", wall(18), flight, wall(18)]},
+    {"height": 32, "setBack": 21, "bays": [wall(38), "passage", wall(16)]}]
+  given = front | {"name": "stack", "path": [[-44, -80], [44, -80]], "facing": "right", "depth": 100, "storeys": storeys}
+  # Up the first flight, aside onto the landing, out along the terrace, and up the second into the passage over it and out again.
+  way = [[-35, -90, 0.5], [-35, -82, 0.5], [-35, -44, 32], [-35, -40, 32.5], [-20, -40, 32.5], [-20, -69, 32.5], [17, -68, 32.5], [17, -61, 32.9], [17, -23, 64.4], [17, -19, 64.9], [5, -19, 64.9], [5, -48, 64.9]]
+
+  async def steps(session):
+    await frontScene(session, tmp_path)
+    built = await session.expectSuccess("buildFrontage", given)
+    walked = await session.expectSuccess("walkRoute", {"path": way})
+    narrow = await session.expectError("buildFrontage", given | {"name": "narrow", "storeys": [storeys[0], storeys[1] | {"bays": [{"kind": "passage", "opening": [14, 22]}, wall(18), flight, wall(18)]}]})
+    return built, walked, narrow
+
+  built, walked, narrow = stageBlenderServer.session(steps)
+  assert walked["verdict"] == "passes" and walked["passingGroups"] == ["small", "medium", "large"]
+  # Each passage is lit.
+  assert built["lights"] == 2 and "a passage open over 12 of their width" in narrow

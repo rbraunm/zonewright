@@ -2598,7 +2598,8 @@ async def buildFrontage(
   changing any of "width", "opening" [width, height], "sill", "recess", "panel" (door, window or null), "lit", "out" (how far the bay
   stands forward), "rise" (how far over its storey), "wall" (a wall material of its own, so a row reads as houses): arch (a deep lit niche), arcade (neighbours share a covered walk; panel puts a door
   or window on its back wall), door, window, twin (two windows), grand (a hall's mouth, 38 by 44), stairs (a flight back into the mass up
-  to the terrace; leave a gap over it in the storey above), wall, gap (nothing built). Widths stretch to fill the line. Compose
+  to the terrace; leave a gap over it in the storey above, or a passage, whose room it arrives in), passage (a lit vaulted way 30
+  wide and 26 deep over a flight's top and a landing beside it, open to the terrace, which runs on over it: flights zigzag up many storeys so), wall, gap (nothing built). Widths stretch to fill the line. Compose
   it: vary bays, step storeys back unevenly with gaps, let a bay stand out or rise. depth 60 is how far the mass runs back; apron a paved
   ledge that wide before it with `steps` steps down; foot how far it goes into the ground. materials names wall, trim, roof, inner,
   door, window, wood and floor; `like` takes everything but the line, floor and facing from another front. light {"color", "radius",

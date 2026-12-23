@@ -30,6 +30,7 @@ bayKinds = {
   "twin": {"width": 24.0, "opening": [5.0, 9.0], "sill": 9.0, "recess": 1.6, "panel": "window", "lit": False},
   "grand": {"width": 60.0, "opening": [38.0, 44.0], "sill": 0.0, "recess": 34.0, "panel": "door", "lit": True},
   "stairs": {"width": 14.0, "opening": None, "sill": 0.0, "recess": 0.0, "panel": None, "lit": False},
+  "passage": {"width": 34.0, "opening": [30.0, 24.0], "sill": 0.0, "recess": 26.0, "panel": None, "lit": True},
   "gap": {"width": 24.0, "opening": None, "sill": 0.0, "recess": 0.0, "panel": None, "lit": False},
 }
 bayKeys = {"kind", "width", "opening", "sill", "recess", "panel", "lit", "out", "rise", "wall"}
@@ -46,6 +47,8 @@ ringWidth, ringOut = 1.8, 0.7
 corniceHeight, corniceOut = 1.6, 1.1
 beamSpacing, beamSide, beamOut = 7.0, 1.2, 2.6
 stairRise, stairTread = 2.0, 2.4
+# The room behind and beside a flight's top in a passage, for the largest body to turn aside, and how much of the flight's width is open.
+landing, flightClear = 6.0, 12.0
 # A gallery's ceiling stands this far under its storey's top.
 ceilingDrop = 2.0
 # Faces round a light are cut this fine, so it falls off across them.
@@ -204,7 +207,7 @@ def wallWithOpenings(front, u0, u1, z0, z1, d, outlines, role, inward=False):
 
 
 def reveal(front, outline, near, far, role, floorRole):
-  """The sides, soffit and floor of an opening, from its face back."""
+  """The sides, soffit and floor of an opening, from its face back; without a floor role, open below."""
   left, right, sill = outline[0][0], outline[-1][0], outline[0][1]
   for deep, shallow in cells(far, near):
     for (a, low), (b, high) in zip(outline, outline[1:]):
@@ -212,7 +215,7 @@ def reveal(front, outline, near, far, role, floorRole):
       heights = [low, (low + high) / 2, high] if a == b and abs(high - low) > lightCell else [low, high]
       for lower, upper in zip(heights, heights[1:]):
         front.quad([(a, shallow, lower), (a, deep, lower), (b, deep, upper), (b, shallow, upper)], role)
-    for a, b in cells(left, right):
+    for a, b in cells(left, right) if floorRole is not None else ():
       front.level(a, b, shallow, deep, sill, floorRole)
 
 
@@ -299,7 +302,8 @@ def buildBay(front, bay, u0, u1, z0, top, base, storey):
         front.box(middle - 0.6, middle + 0.6, d + 2.0, d, lamp, lamp + 2.0, "window", glow=1.0)
       light = (middle, d + 3.2, lamp + 1.0, doorLampSize)
     else:
-      reveal(front, outline, d, inside, "inner", "floor")
+      # A flight comes up through a passage's floor, which is the roof it stands on.
+      reveal(front, outline, d, inside, "inner", None if bay["kind"] == "passage" else "floor")
       archFill(front, outline, inside, "inner", False, 0.0)
       if bay["panel"] is not None:
         panelOn(front, middle, width * 0.36, sill, tall * 0.42, inside, bay["panel"])
@@ -315,14 +319,15 @@ def buildBay(front, bay, u0, u1, z0, top, base, storey):
   return lights
 
 
-def buildStorey(faces, leg, bays, marks, z0, base, storey, depth, joined=(False, False)):
-  """One storey along one leg, joined to another leg at its start or its end; returns the lights its openings hold, each a place and a
-  size."""
+def buildStorey(faces, leg, bays, marks, z0, bases, storey, depth, joined=(False, False)):
+  """One storey along one leg, each bay built up from its base, joined to another leg at its start or its end; returns the lights its
+  openings hold, each a place and a size."""
   front, lights, parapet = Front(faces, leg), [], storey["parapet"]
   tops = [z0 + storey["height"] + bay["rise"] for bay in bays]
   for index, (bay, u0, u1, top) in enumerate(zip(bays, marks, marks[1:], tops)):
     if bay["kind"] == "gap":
       continue
+    base = bases[index]
     d, roofFrom, stepped = bay["out"], bay["out"], bay["kind"] == "stairs"
     front.wall = bay["wall"] or "wall"
     if stepped:
@@ -457,14 +462,21 @@ def requireStorys(given, depth):
 
 
 def requireStairsClear(storeys, laid):
-  """Refuse a flight that arrives under the storey over it."""
+  """Refuse a flight that arrives under the storey over it, but in a gap or a passage with room beside and behind its top."""
   for index, (storey, above) in enumerate(zip(storeys, storeys[1:])):
     for (bays, marks), (over, overMarks) in zip(laid[index], laid[index + 1]):
       for bay, u0, u1 in zip(bays, marks, marks[1:]):
         run = stairsRun(storey["height"] + bay["rise"])[0]
-        built = any(other["kind"] != "gap" and low < u1 and high > u0 for other, low, high in zip(over, overMarks, overMarks[1:]))
+        def lets(other, low, high):
+          if other["kind"] != "passage":
+            return other["kind"] == "gap"
+          half = other["opening"][0] / 2
+          clear = min((low + high) / 2 + half, u1) - max((low + high) / 2 - half, u0)
+          return clear >= flightClear and 2 * half - clear >= landing and above["setBack"] - other["out"] + other["recess"] >= run + landing
+
+        built = any(low < u1 and high > u0 and not lets(other, low, high) for other, low, high in zip(over, overMarks, overMarks[1:]))
         if bay["kind"] == "stairs" and built and run + 5 > above["setBack"] + bay["out"]:
-          raise ValueError(f"Storey {index + 1}'s stairs arrive {run:.0f} back, under storey {index + 2}, set back {above['setBack']:g}; leave a gap over them or set it back {run + 5:.0f} or more")
+          raise ValueError(f"Storey {index + 1}'s stairs arrive {run:.0f} back, under storey {index + 2}, set back {above['setBack']:g}; leave a gap over them, a passage open over {flightClear:g} of their width, with {landing:g} beside them and behind their top, or set it back {run + 5:.0f} or more")
 
 
 def layBays(storey, legs):
@@ -571,6 +583,15 @@ def rockInside(owner, legsOf, laid, floors):
   return held
 
 
+def standsFrom(laid, footings, index, place, u0, u1):
+  """What a bay of an upper storey is built up from: the roof under it or, over a gap, the roof the gap stands open on, or the way
+  behind would show through under it."""
+  under = index
+  while under > 1 and any(bay["kind"] == "gap" and low < u1 - 0.01 and high > u0 + 0.01 for bay, low, high in zip(laid[under - 1][place][0], laid[under - 1][place][1], laid[under - 1][place][1][1:])):
+    under -= 1
+  return footings[under]
+
+
 def buildFrontage(name, given):
   """Build a frontage, or build again the one of that name with what is given changed."""
   existing = bpy.data.objects.get(name)
@@ -592,12 +613,14 @@ def buildFrontage(name, given):
     legsOf.append([Leg(first, second, normal) for first, second, normal in zip(line, line[1:], normals)])
     laid.append(layBays(storey, legsOf[-1]))
   requireStairsClear(storeys, laid)
-  back = 0.0
+  back, footings = 0.0, []
   for index, (storey, legs) in enumerate(zip(storeys, legsOf)):
     back += storey["setBack"]
-    base, z0 = floor - (0.0 if index else definition["foot"]), floor + (floorLift if index else 0.0)
+    footings.append(floor - (0.0 if index else definition["foot"]))
+    z0 = floor + (floorLift if index else 0.0)
     for place, (leg, (bays, marks)) in enumerate(zip(legs, laid[index])):
-      lights += buildStorey(faces, leg, bays, marks, z0, base, storey, definition["depth"] - back, (place > 0, place < len(legs) - 1))
+      bases = [standsFrom(laid, footings, index, place, u0, u1) for u0, u1 in zip(marks, marks[1:])]
+      lights += buildStorey(faces, leg, bays, marks, z0, bases, storey, definition["depth"] - back, (place > 0, place < len(legs) - 1))
       if index == 0:
         buildApron(faces, leg, z0, definition)
     floors.append(z0)
