@@ -2615,19 +2615,20 @@ async def buildFrontage(
 async def buildLedges(
   context: Context, name: str, path: str | list[list[float]] | None = None, spots: list[list[float]] | None = None, material: str | None = None,
   bands: list[dict] | None = None, crestMaterial: str | None = None, side: str | None = None, spacing: list[float] | None = None,
-  out: list[float] | None = None, length: list[float] | None = None, height: list[float] | None = None, blocks: list[int] | None = None,
+  out: list[float] | None = None, length: list[float] | None = None, height: list[float] | None = None, blocks: list[int] | None = None, benches: dict | None = None,
   worldUnitsPerRepeat: float | None = None, ground: str | None = None, seed: int | None = None,
 ):
   """Strew broken rock where a floor meets a wall: ledges of stacked, tilted slabs with fallen blocks about them, as one set under its
   name. path is a built cliff's name (its foot, on its open side, measured from the face as it stands) or a line [[x, y, z], ...] (side
   left, right, or both); or spots [[x, y, length, height, turn in degrees], ...] places each by hand, for a rim or a foreground.
   Along a path they lie `spacing` [least, most] apart, `out` [least, most] from it, long pieces near it and small ones farther, `length`
-  and `height` [least, most], with `blocks` [least, most] to each. material and bands [{"material"}, ...] take turns slab over slab,
+  and `height` [least, most], with `blocks` [least, most] to each. benches {"length", "depth", "steps", "rise"}, each [least, most], lays
+  long stepped shelves along the path instead, their backs in the wall, so a floor climbs to its cliff in steps. material and bands [{"material"}, ...] take turns slab over slab,
   crestMaterial covers the open tops. None lies on plots, graded ways, fronts, in water or on steep ground (refused counts why).
   It is terrain: players climb it. Named again, it is strewn again with what is given changed; bakeShade after."""
   given = {
     "path": path, "spots": spots, "material": material, "bands": bands, "crestMaterial": crestMaterial, "side": side, "spacing": spacing, "out": out,
-    "length": length, "height": height, "blocks": blocks, "worldUnitsPerRepeat": worldUnitsPerRepeat, "ground": ground, "seed": seed,
+    "length": length, "height": height, "blocks": blocks, "benches": benches, "worldUnitsPerRepeat": worldUnitsPerRepeat, "ground": ground, "seed": seed,
   }
   return await callBridge(context, "buildLedges", {"name": name, "given": {key: value for key, value in given.items() if value is not None}})
 

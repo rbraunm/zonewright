@@ -21,7 +21,7 @@ import bridgeSweep
 ledgesProperty = "zonewrightLedges"
 ledgesDefaults = {
   "ground": "ground", "path": None, "spots": None, "side": None, "spacing": [40.0, 90.0], "out": [4.0, 40.0], "length": [16.0, 46.0], "height": [3.0, 12.0], "blocks": [1, 4],
-  "crestMaterial": None, "worldUnitsPerRepeat": 60.0, "seed": 0,
+  "benches": None, "crestMaterial": None, "worldUnitsPerRepeat": 60.0, "seed": 0,
 }
 sides = {"left": (-1,), "right": (1,), "both": (-1, 1)}
 # How wide a ledge is to its length, and how much of its height one slab of it is, [least, most].
@@ -33,8 +33,11 @@ chip = (0.07, 0.4)
 rootDepth = 4.0
 blockLength = 14.0
 seatAbove, seatBelow = 60.0, 160.0
-# A ledge whose ground falls further than this from end to end, or this share of its length, would hang.
-deepestFall, steepestFall = 14.0, 0.18
+# A ledge whose ground falls further than this share of its length from end to end would hang.
+steepestFall = 0.32
+# A bench follows its wall in stretches cut this long, its front jogging in or out this far, each step this wide, its back this far in the rock.
+benchStretch, benchJog, benchStep, benchBack = 24.0, (9.0, 22.0), (11.0, 19.0), 30.0
+benchFall = 18.0
 plotMargin, frontMargin = 6.0, 6.0
 # In a cave ledges lie along its walls: this share of its half width is left open down the middle.
 caveMiddle = 0.55
@@ -94,7 +97,8 @@ def ledge(rock, generator, middle, angle, length, height, floors):
   shift, facing = numpy.zeros(2), generator.uniform(0, 2 * math.pi)
   flush = numpy.array([math.cos(facing) * length, math.sin(facing) * width]) / 2
   while top < goal - 0.5:
-    rise = min(generator.uniform(*slabHeight), goal - top) if goal - top > slabHeight[0] else goal - top
+    # A fallen block is one piece.
+    rise = goal - top if length < blockLength else min(generator.uniform(*slabHeight), goal - top) if goal - top > slabHeight[0] else goal - top
     top += rise
     tilt = numpy.array([generator.uniform(-slabTilt, slabTilt), generator.uniform(-slabTilt, slabTilt)])
     placed = numpy.array(middle) + turned(outline, angle) + shift
@@ -105,6 +109,74 @@ def ledge(rock, generator, middle, angle, length, height, floors):
     outline = outline * numpy.array([inward, inward * generator.uniform(0.86, 1.0)])
     shift = shift + turned(flush[None] * (1 - inward) * generator.uniform(0.6, 1.0), angle)[0]
     flush = flush * inward
+
+
+def bench(rock, outer, inner, floors, steps, rise, width):
+  """A stepped shelf along a wall: its front line, its back in the rock behind, and the floor before it, point by point."""
+  outer, inner = numpy.array(outer), numpy.array(inner)
+  into = (inner - outer) / numpy.linalg.norm(inner - outer, axis=1, keepdims=True)
+  base = numpy.array(floors) - rootDepth
+  for step in range(steps):
+    # It lies level however its floor runs, and each step ends a little short of the one under it.
+    top = float(numpy.median(floors)) + (step + 1) * rise
+    ends = slice(step, len(outer) - step)
+    front, back = (outer + into * width * step)[ends], inner[ends]
+    if len(front) < 3:
+      return
+    first, count, edge = len(rock.vertices), len(front), min(1.2, rise * 0.3)
+    rows = [(front, base[ends]), (front, [top - edge] * count), (front + into[ends] * edge, [top] * count), (back, [top] * count), (back, base[ends])]
+    rock.vertices += [[*point, float(height)] for line, heights in rows for point, height in zip(line, heights)]
+    for row in range(3):
+      for index in range(count - 1):
+        a, b = first + row * count + index, first + row * count + index + 1
+        rock.faces += [(a, b, b + count), (a, b + count, a + count)]
+        rock.beds += ["crest" if row == 2 else step] * 2
+    for index, turned in ((0, False), (count - 1, True)):
+      ring = [first + row * count + index for row in range(5)]
+      for second, third in zip(ring[1:], ring[2:]):
+        rock.faces.append((ring[0], third, second) if not turned else (ring[0], second, third))
+        rock.beds.append(step)
+  return
+
+
+def layBenches(rock, generator, points, foot, side, spots, form, level):
+  """Benches along a line, stretch by stretch with gaps between; returns how many lie and why others do not."""
+  runs = numpy.diff(points, axis=0)
+  lengths = numpy.linalg.norm(runs, axis=1)
+  marks = numpy.concatenate([[0], numpy.cumsum(lengths)])
+  along, laid, refused = generator.uniform(0, 60), 0, {}
+  while along < marks[-1] - form["length"][0] * 0.6:
+    long = min(generator.uniform(*form["length"]), marks[-1] - along)
+    depth, steps, rise = generator.uniform(*form["depth"]), generator.randint(*form["steps"]), generator.uniform(*form["rise"])
+    outer, inner, floors, why = [], [], [], None
+    for at in numpy.linspace(along, along + long, max(4, int(long / benchStretch) + 1)):
+      leg = min(int(numpy.searchsorted(marks, at, side="right")) - 1, len(runs) - 1)
+      tangent = runs[leg] / lengths[leg]
+      out = numpy.array([tangent[1], -tangent[0]]) * side
+      place = points[leg] + tangent * (at - marks[leg])
+      met = (0.0, level) if foot is None else foot.standsOut(place, out)
+      if met is None:
+        continue
+      if generator.random() < 0.5:
+        depth = min(form["depth"][1], max(form["depth"][0], depth + generator.choice((-1, 1)) * generator.uniform(*benchJog)))
+      front = place + out * (met[0] + depth * min(1.0, 0.3 + min(at - along, along + long - at) / 45))
+      held, why = spots.floors(front, 0.0, 1.0, met[1])
+      if held is None:
+        break
+      outer.append(front)
+      inner.append(place + out * (met[0] - benchBack))
+      floors.append(held[0])
+    along += long + generator.uniform(24, 100)
+    if why is None and (len(outer) < 4 or max(floors) - min(floors) > benchFall):
+      why = "no even floor"
+    if why is not None:
+      refused[why] = refused.get(why, 0) + 1
+      continue
+    if (numpy.cross(outer[-1] - outer[0], inner[0] - outer[0])) < 0:
+      outer, inner, floors = outer[::-1], inner[::-1], floors[::-1]
+    bench(rock, outer, inner, floors, steps, rise, generator.uniform(*benchStep))
+    laid += 1
+  return laid, refused
 
 
 class Spots:
@@ -124,7 +196,7 @@ class Spots:
     heights = [self.wall.heightUnder(*point, near + seatAbove, seatAbove + seatBelow) for point in points]
     if any(height is None for height in heights):
       return None, "no ground"
-    if max(heights) - min(heights) > max(deepestFall, steepestFall * length):
+    if max(heights) - min(heights) > steepestFall * length:
       return None, "too steep"
     if any(bridgeSweep.insideOutline(*point, plot) for plot in self.plots for point in points):
       return None, "a plot"
@@ -158,6 +230,11 @@ def ledgesDefinition(name, existing, given):
     raise ValueError(f"side is one of {list(sides)} of the path as drawn, or none for both, or for a cliff's open side, got {definition['side']!r}")
   for key, least in (("spacing", 4), ("length", 4), ("height", 1), ("blocks", 0), ("out", 0)):
     requireRange(definition, key, least)
+  if definition["benches"] is not None:
+    if definition["path"] is None or set(definition["benches"]) != {"length", "depth", "steps", "rise"}:
+      raise ValueError(f"benches lie along a path and are {{length, depth, steps, rise}}, each [least, most], got {definition['benches']!r}")
+    for key, least in (("length", 60), ("depth", 8), ("steps", 1), ("rise", 1)):
+      requireRange(definition["benches"], key, least)
   for spot in definition["spots"] or []:
     if len(spot) != 5:
       raise ValueError(f"A spot is [x, y, length, height, turn in degrees], got {spot}")
@@ -251,7 +328,12 @@ def buildLedges(name, given):
       cliff = bpy.data.objects[definition["path"]]
       foot = CliffFoot(cliff, spots.wall)
       side = definition["side"] or foot.openSide(points)
-    for side in sides[side]:
+    if definition["benches"] is not None:
+      for turn in sides[side]:
+        count, why = layBenches(rock, generator, points, foot, turn, spots, definition["benches"], level)
+        laid += count
+        refused |= {reason: refused.get(reason, 0) + times for reason, times in why.items()}
+    for side in sides[side] if definition["benches"] is None else ():
       along = generator.uniform(0, definition["spacing"][1])
       while along < marks[-1]:
         leg = min(int(numpy.searchsorted(marks, along, side="right")) - 1, len(runs) - 1)

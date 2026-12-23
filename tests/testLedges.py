@@ -46,3 +46,26 @@ def testLedgesStandAtChosenSpotsOrAreRefused(stageBlenderServer, tmp_path):
   # On the plateau at 120, 12 over it, longer the way it was turned.
   assert 131 < max(zs) < 134 and max(ys) - min(ys) > max(xs) - min(xs) and abs(sum(xs) / len(xs) + 100) < 8
   assert "one of them" in both and "need their material" in bare and "too steep" in nowhere
+
+
+def testBenchesClimbToTheCliffInSteps(stageBlenderServer, tmp_path):
+  form = {"length": [140, 200], "depth": [40, 60], "steps": [2, 2], "rise": [6, 6]}
+
+  async def steps(session):
+    await stepScene(session, tmp_path)
+    await session.expectSuccess("buildCliff", cliff)
+    laid = await session.expectSuccess("buildLedges", {"name": "shelves", "path": "cliff", "benches": form, "material": "rockDark", "bands": [{"material": "rock"}], "crestMaterial": "paving", "seed": 2})
+    mesh = (await session.expectSuccess("runPython", {"code": "objectName = 'shelves'" + readMesh}))["result"]
+    wrong = await session.expectError("buildLedges", {"name": "wrong", "path": "cliff", "benches": {"length": [140, 200]}, "material": "rock"})
+    return laid, mesh, wrong
+
+  laid, mesh, wrong = stageBlenderServer.session(steps)
+  assert laid["ledges"] >= 2 and "each [least, most]" in wrong
+  tops = [face for face in mesh["faces"] if face["material"] == "paving"]
+  # Two level treads, 6 and 12 over the floor at 0, the lower one standing out before the upper; every top looks up.
+  assert {round(face["center"][2], 3) for face in tops} == {6.0, 12.0} and all(face["normal"][2] > 0.99 for face in tops)
+  reach = {height: min(face["center"][1] for face in tops if round(face["center"][2]) == height) for height in (6, 12)}
+  assert reach[6] < reach[12]
+  # Its front looks to the open floor, which lies toward -y.
+  front = [face for face in mesh["faces"] if abs(face["normal"][2]) < 0.1 and abs(face["normal"][1]) > 0.7]
+  assert sum(face["normal"][1] < 0 for face in front) > 0.9 * len(front)
