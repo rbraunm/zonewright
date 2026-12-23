@@ -1,0 +1,68 @@
+title: The spare client holds Hub16's canyonhousing.eqg and canyonhousing_EnvironmentEmitters.txt
+why: 'Canyon Neighborhood rebuilt in December 2026: red banded cliffs, plantings, carved fronts of homes and halls, two guild quarters on
+  the gorge, garden beds and stepped benches, with the shade and the lamps'' light baked into the terrain (ter_canyonhousing.lit), which only the
+  client can confirm, as it can the frame rate. Replaces 20261102-045106 (Hub15) in place and keeps its files for the undo. That change
+  names the spare on S:, a drive letter this machine no longer has: the same disk is D: now, so it cannot be reverted by its own steps.'
+kind: client
+scope:
+- D:\Research\EverQuest\housingclient\canyonhousing.eqg
+- D:\Research\EverQuest\housingclient\canyonhousing_EnvironmentEmitters.txt
+disposition: exploration
+significance: minor
+ownerClearance: pending
+activation: the spare's next zoning into canyonhousing
+production: none
+commits: []
+steps:
+- |-
+  $ErrorActionPreference = 'Stop'
+  $source = 'C:\Users\Toshiro\AppData\Local\zonewright\staging\canyonhousing'
+  $spare = 'D:\Research\EverQuest\housingclient'
+  $kept = 'C:\Users\Toshiro\AppData\Local\zonewright\exports\canyonhousing\hub15'
+  $old = @{
+    'canyonhousing.eqg' = '21CC24AD2C10458831B4CD77DAE387E996AE5BF05E1145E9E89236B9FF129564'
+    'canyonhousing_EnvironmentEmitters.txt' = '4BFC79738B62CD8C878C61B0579B0C97C5579FA73B3B5220DE07C351B70441E8'
+  }
+  $new = @{
+    'canyonhousing.eqg' = '3DDDB78BC5898170918EC1DBD5D0C28A371DE08EB41BEA6C5B2B7486D7848C85'
+    'canyonhousing_EnvironmentEmitters.txt' = '2398A74C8729710E113F6AE628ABDC198FF22C4C0E6D4DD0B43CDA23119075DF'
+  }
+  if (Get-Process -Name eqgame -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$spare\*" }) { throw 'the spare client is running' }
+  foreach ($name in $new.Keys) {
+    if ((Get-FileHash -LiteralPath "$spare\$name" -Algorithm SHA256).Hash -ne $old[$name]) { throw "$spare\$name is not Hub15's file" }
+    if ((Get-FileHash -LiteralPath "$source\$name" -Algorithm SHA256).Hash -ne $new[$name]) { throw "$source\$name is not the export" }
+  }
+  if (-not (Test-Path -LiteralPath $kept)) { New-Item -ItemType Directory -Path $kept | Out-Null }
+  foreach ($name in $new.Keys) {
+    Copy-Item -LiteralPath "$spare\$name" -Destination "$kept\$name"
+    if ((Get-FileHash -LiteralPath "$kept\$name" -Algorithm SHA256).Hash -ne $old[$name]) { throw "$kept\$name does not match Hub15" }
+    Copy-Item -LiteralPath "$source\$name" -Destination "$spare\$name"
+    if ((Get-FileHash -LiteralPath "$spare\$name" -Algorithm SHA256).Hash -ne $new[$name]) { throw "$spare\$name does not match the export" }
+  }
+undo:
+- |-
+  $ErrorActionPreference = 'Stop'
+  $source = 'C:\Users\Toshiro\AppData\Local\zonewright\staging\canyonhousing'
+  $spare = 'D:\Research\EverQuest\housingclient'
+  $kept = 'C:\Users\Toshiro\AppData\Local\zonewright\exports\canyonhousing\hub15'
+  $old = @{
+    'canyonhousing.eqg' = '21CC24AD2C10458831B4CD77DAE387E996AE5BF05E1145E9E89236B9FF129564'
+    'canyonhousing_EnvironmentEmitters.txt' = '4BFC79738B62CD8C878C61B0579B0C97C5579FA73B3B5220DE07C351B70441E8'
+  }
+  $new = @{
+    'canyonhousing.eqg' = '3DDDB78BC5898170918EC1DBD5D0C28A371DE08EB41BEA6C5B2B7486D7848C85'
+    'canyonhousing_EnvironmentEmitters.txt' = '2398A74C8729710E113F6AE628ABDC198FF22C4C0E6D4DD0B43CDA23119075DF'
+  }
+  if (Get-Process -Name eqgame -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$spare\*" }) { throw 'the spare client is running' }
+  foreach ($name in $new.Keys) {
+    if ((Get-FileHash -LiteralPath "$spare\$name" -Algorithm SHA256).Hash -ne $new[$name]) { throw "$spare\$name is not this change's file; nothing restored" }
+    if ((Get-FileHash -LiteralPath "$kept\$name" -Algorithm SHA256).Hash -ne $old[$name]) { throw "$kept\$name is not Hub15's file" }
+  }
+  foreach ($name in $new.Keys) { Copy-Item -LiteralPath "$kept\$name" -Destination "$spare\$name" }
+checks:
+- path: D:\Research\EverQuest\housingclient\canyonhousing.eqg
+  sha256: 3dddb78bc5898170918ec1dbd5d0c28a371de08eb41bea6c5b2b7486d7848c85
+- path: D:\Research\EverQuest\housingclient\canyonhousing_EnvironmentEmitters.txt
+  sha256: 2398a74c8729710e113f6ae628abdc198ff22c4c0e6d4dd0b43cda23119075df
+author:
+  session: session_0121Qm1vvZgAKaiV6dKmANxe
