@@ -64,6 +64,8 @@ endRun = 46.0
 frontHeadroom = 8.0
 # A front whose foot lies no more than this over a cliff's bottom stands on the cliff's floor.
 frontRise = 40.0
+# Rock over a front is at least this thick where it starts to hang out.
+thinnestBed = 14.0
 # A front this near the wall, before it or within it, stands against it, and the rock goes back this far for it.
 frontReach = 60.0
 skyHeight = 5000.0
@@ -358,7 +360,12 @@ class WallBacking:
     self.points, normals, self.along = resampled(definition["path"], lineStep)
     bottom, top = definition["bottom"], definition["top"]
     self.wall, self.ledge = wall, definition["shape"]["ledge"]
-    self.side = {None: 0, "right": 1, "left": -1}[definition["side"]] or wallSide(wall, self.points, normals, bottom + 0.3 * (top - bottom))
+    side = definition["side"]
+    if side is None:
+      wallSide(wall, self.points, normals, bottom + 0.3 * (top - bottom))
+      # A line a little inside the slope sees the slope's back nearest: the rock stands where the ground rises.
+      side = risingSide(wall.ground, definition["path"])
+    self.side = {"right": 1, "left": -1}[side]
     self.normals = normals * self.side
     self.heights = numpy.linspace(bottom + 4, top - 2, 9)
     self.runs = numpy.full((len(self.points), len(self.heights)), wallReach)
@@ -468,9 +475,9 @@ def buildFace(definition, ground):
   near = lambda corners: (numpy.max(corners, axis=0)[:2] >= low).all() and (numpy.min(corners, axis=0)[:2] <= high).all()
   ways = [way for way in openings(ground, wall) if near(way[0])]
   plots = [corners for corners in (bridgeHousing.footprint(plot, 4.0) for plot in bridgeHousing.plotObjects()) if near(corners)]
-  # A front that stands on this cliff's own floor clears it to its foot, or rows left out under the front would tie back through it.
   fronts = [(front, -math.inf if low < bottom + frontRise else low, high) for front, low, high in frontages() if near(front)]
   clear = numpy.array([wayDistance(ways, plan[index] + normal[index] * stand[index], bottom, top) for index in range(len(marks))]) - wayMargin
+  floors = [None] * len(marks)
   if not loop:
     # Looked for from the sky: on a sloping wall the line may stand higher than the bottom, and a look from there starts in the ground.
     floors = [wall.heightUnder(*(plan[index] + normal[index] * (stand[index] - 12)), skyHeight, 1e5) for index in range(len(marks))]
@@ -540,7 +547,7 @@ def buildFace(definition, ground):
     for index in range(1, len(marks) - (1 if loop else 0)):
       if numpy.dot(grid[index, row, :2] - grid[index - 1, row, :2], tangent[index]) < 0:
         grid[index, row, :2] = grid[index - 1, row, :2]
-  makeRoom(grid, fronts, plan, normal, stand)
+  makeRoom(grid, fronts, plan, normal, stand, floors)
   # Every foot goes down into the ground under it and under its neighbours, so no edge of it hangs.
   grounds = [wall.heightUnder(*grid[index, 0, :2], bottom + 40, 40 + footReach) for index in range(len(marks))]
   for index in range(len(marks)):
@@ -632,7 +639,7 @@ def cliffDefinition(name, existing, given):
   return spec | {"path": path, "outline": outline, "side": side, "bottom": float(spec["bottom"]), "top": float(spec["top"]), "shape": shape}
 
 
-def makeRoom(grid, fronts, plan, normal, stand):
+def makeRoom(grid, fronts, plan, normal, stand, floors):
   """Leave the rock out where a front of buildings stands: below the front's top the face goes back past it into the rock, square at the
   front's two ends, and over it the rock hangs out as it would."""
   # The front over each line of the face, wherever it lies near the wall there.
@@ -643,6 +650,9 @@ def makeRoom(grid, fronts, plan, normal, stand):
   # The last row runs back into the rock behind and stays.
   for index in [index for index, held in enumerate(over) if held is not None]:
     low, high = over[index]
+    # A front that stands on the floor before this cliff clears it to its foot, or rows left out under the front would tie back through it.
+    if floors[index] is not None and floors[index] > low - frontRise / 2:
+      low = -math.inf
     # Beside open rock the face turns straight in from its neighbour's own line.
     beside = next((neighbour for neighbour in (index - 1, index + 1) if 0 <= neighbour < len(over) and over[neighbour] is None), index)
     back = plan[beside] + normal[beside] * (stand[beside] + frontReach)
@@ -650,9 +660,13 @@ def makeRoom(grid, fronts, plan, normal, stand):
     if rows == [0]:
       # The lowest bed is taller than the front: its upper edge comes down to the front's top, or the face would slant out across it.
       rows = [0, 1]
+    # What little of a bed is left over the front's top goes back with the rest, or it would hang there as a slab.
+    while rows and rows[-1] + 1 < grid.shape[1] - 1 and grid[index, rows[-1] + 1, 2] < high + thinnestBed:
+      rows.append(rows[-1] + 1)
     for row in rows:
       grid[index, row, :2] = back
     if rows:
+      grid[index, rows, 2] = numpy.minimum(grid[index, rows, 2], high)
       grid[index, rows[-1], 2] = high
 
 
