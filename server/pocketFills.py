@@ -115,7 +115,9 @@ def openHoles(lanes, least):
       wide = numpy.zeros(len(apart), dtype=bool)
       if len(middles):
         wide = numpy.abs(places[index:index + 500, None] - middles[None]).max(axis=2).min(axis=1) <= 2 * crackHalf
-      met[tuple(places[index:index + 500].T)] = numpy.where(wide, numpy.minimum(over[index:index + 500], lowest + rimClimb), over[index:index + 500])
+      # A crack is filled as high as most of the rim near a place stands: up a lone high rim it would stand as a pole.
+      usual = numpy.nanmedian(numpy.where(apart * lane.cellSize <= rimReach, over[None], numpy.nan), axis=1)
+      met[tuple(places[index:index + 500].T)] = numpy.minimum(over[index:index + 500], numpy.where(wide, lowest, usual) + rimClimb)
     surface = hung(hole, rim, met)
 
     def points(chosen):

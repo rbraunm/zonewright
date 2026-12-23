@@ -56,6 +56,10 @@ levelCrest = 0.93
 # A column stands no higher than this over the ground behind the wall's rim, or it would show its hollow back.
 overRim = 16.0
 pinnacleShare = 0.1
+# One column in fourteen or so is a cleft, gone back to the wall with its top fallen this share of the height, a break in the wall's rhythm.
+cleftShare, cleftFall = 0.07, (0.1, 0.35)
+# Columns are drawn from narrow to this many times their most, few of them wide: rock splits unevenly.
+widestColumn = 2.4
 # A joint between two blocks is cut this deep, over this share of a block's width either side of it.
 jointDepth, jointShare = 3.0, 0.07
 crestTuck = 14.0
@@ -64,6 +68,8 @@ endRun = 46.0
 frontHeadroom = 8.0
 # A front whose foot lies no more than this over a cliff's bottom stands on the cliff's floor.
 frontRise = 40.0
+# Over a front the rock comes out from the back of its alcove to the open over this height, as a vault does, not as a cut-off slab.
+vaultRise = 60.0
 # Rock over a front is at least this thick where it starts to hang out.
 thinnestBed = 14.0
 # A front this near the wall, before it or within it, stands against it, and the rock goes back this far for it.
@@ -279,11 +285,11 @@ def wallSide(wall, points, normals, middle):
   return 1 if right < left else -1
 
 
-def cuts(generator, total, sizes):
-  """Lengths drawn from [least, most] filling total."""
+def cuts(generator, total, sizes, widest=None):
+  """Lengths drawn from [least, most] filling total; with widest, up to so many times the most, the smaller the more often."""
   marks = [0.0]
   while total - marks[-1] > sizes[0]:
-    marks.append(marks[-1] + generator.uniform(*sizes))
+    marks.append(marks[-1] + (generator.uniform(*sizes) if widest is None else math.exp(generator.uniform(math.log(sizes[0]), math.log(sizes[1] * widest)))))
   if len(marks) == 1:
     return numpy.array([0.0, total])
   marks = numpy.array(marks)
@@ -294,7 +300,7 @@ def stations(generator, total, shape):
   """The upright lines of the face, from one end to the other: each one's distance along, its column, how far it stands out of the crack
   beside it (0) to its column's face (1), and its block, -1 in a crack or a joint; and how many blocks there are."""
   marks, column, face, block, count = [], [], [], [], 0
-  edges = cuts(generator, total, shape["column"]["width"])
+  edges = cuts(generator, total, shape["column"]["width"], widestColumn)
 
   def mark(place, share, index, piece):
     marks.append(place)
@@ -453,6 +459,10 @@ def buildFace(definition, ground):
   blockShift = numpy.array([generator.uniform(-0.1, 0.1) for _ in range(blockCount)])
   blockDrop = numpy.array([generator.uniform(0, 1) ** 2 for _ in range(blockCount)]) * shape["crest"]["drop"] / 3
   pinnacle = {column: generator.uniform(0.5, 1.0) * shape["crest"]["over"] for column in range(1, columnCount - 1) if generator.random() < pinnacleShare}
+  columnWidth = numpy.array([numpy.ptp(marks[columnOf == index]) for index in range(columnCount)])
+  # A pinnacle no taller than it is wide: a thinner one is a pole.
+  pinnacle = {column: min(over, columnWidth[column]) for column, over in pinnacle.items()}
+  cleft = {column: generator.uniform(*cleftFall) for column in range(1, columnCount - 1) if generator.random() < cleftShare and column not in pinnacle}
 
   interpolate = lambda values: numpy.interp(marks, along, values)
   plan = numpy.stack([interpolate(points[:, 0]), interpolate(points[:, 1])], axis=1)
@@ -508,6 +518,7 @@ def buildFace(definition, ground):
     tall = min(columnTop[column], columnRim[column] + overRim)
     if column in pinnacle and math.isfinite(columnRim[column]):
       tall = max(tall, min(columnRim[column], top) + pinnacle[column])
+    tall -= cleft.get(column, 0.0) * (tall - bottom)
     highest = bottom + (tall - bottom) * columnTaper[column]
     # A joint follows the blocks beside it.
     shift = bedShift[column] + (blockShift[block] if block >= 0 else numpy.mean([blockShift[one] for one in beside]) if beside else 0.0)
@@ -526,7 +537,7 @@ def buildFace(definition, ground):
       out += shape["batter"] * (top - z)
       if share < shape["apron"]:
         out += shape["apronOut"] * (1 - share / shape["apron"]) ** 1.6 * (0.5 + 0.5 * faceShare[index])
-      out = max(out, 0.0)
+      out = max(out, 0.0) * (0.12 if column in cleft else 1.0)
       while out > 0.5 and any(bridgeSweep.insideOutline(*(plan[index] + normal[index] * (stand[index] - out)), plot) for plot in plots):
         out *= 0.6
         held.add(index)
@@ -668,6 +679,10 @@ def makeRoom(grid, fronts, plan, normal, stand, floors):
     if rows:
       grid[index, rows, 2] = numpy.minimum(grid[index, rows, 2], high)
       grid[index, rows[-1], 2] = high
+      for row in range(rows[-1] + 1, grid.shape[1] - 1):
+        share = (grid[index, row, 2] - high) / vaultRise
+        if share < 1:
+          grid[index, row, :2] = back + (grid[index, row, :2] - back) * max(share, 0.0) ** 0.6
 
 
 def frontages():
