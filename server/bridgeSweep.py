@@ -62,15 +62,21 @@ def regionPrisms():
   return sorted(prisms, key=lambda prism: prism[4])
 
 
+def underRoof(footing):
+  """Whether what stands over a footing shows only from above: the hollow of a building nobody enters, which a view from it would see
+  through."""
+  return footing.overhead is not None and footing.overhead[1].z > 0
+
+
 def footingsInColumn(surfaces, x, y, bottom, top):
-  """The standing places in a column from the highest down: (point, normal, headroom), those with room for a player."""
+  """The standing places in a column from the highest down, those with room for a player and not under a roof."""
   found, height = [], top
   for _ in range(columnSearches):
     footing = surfaces.footingOn(mathutils.Vector((x, y, height)), height - bottom)
     if footing is None:
       break
     headroom = math.inf if footing.overhead is None else footing.overhead[0].z - footing.point.z
-    if footing.normal.z >= steepestStanding and headroom >= leastHeadroom:
+    if footing.normal.z >= steepestStanding and headroom >= leastHeadroom and not underRoof(footing):
       found.append(footing.point.copy())
     height = footing.point.z - 1.0
     if height <= bottom:
@@ -167,9 +173,10 @@ def clearFooting(surfaces, ground, headingDegrees):
   for aside in sidesteps:
     for turn in range(0, 360, 45) if aside else (0,):
       at = ground + bridgeViews.headingPitchForward(headingDegrees + turn, 0) * aside
-      footing = surfaces.footingBelow(at + mathutils.Vector((0, 0, 60)), 120)
-      if footing is None or abs(footing.z - ground.z) > max(aside, 25.0):
+      found = surfaces.footingOn(at + mathutils.Vector((0, 0, 60)), 120)
+      if found is None or underRoof(found) or abs(found.point.z - ground.z) > max(aside, 25.0):
         continue
+      footing = found.point
       if kept is None:
         kept = footing
       eye = footing + mathutils.Vector((0, 0, eyeHeight))
