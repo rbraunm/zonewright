@@ -4708,6 +4708,10 @@ async def lanePlanRender(context, center, width, lanePlan, layers, sky, spotHeig
   return planPath, base, drawn
 
 
+# The largest fills and the longest walls are named in its result, the rest counted.
+shownFills = 12
+
+
 @guardedTool()
 async def fillPockets(
   context: Context, name: str = "pocketRock", least: float = 250.0, largest: float = 20000.0, material: str | None = None, crestMaterial: str | None = None,
@@ -4732,8 +4736,8 @@ async def fillPockets(
   gaps = await anyio.to_thread.run_sync(pocketFills.openGaps, lanes, least)
   walls = (await callBridge(context, "buildGapWalls", {"name": f"{name}Gap", "gaps": gaps}))["walls"] if gaps else []
   return {
-    "laid": laid, "walls": walls, "triangles": sum(fill["triangles"] for fill in laid), "tooLarge": [{key: hole[key] for key in ("center", "area", "deepest")} for hole in holes if hole["area"] > largest],
-    "removed": removed, "shutInBefore": shut, "laneState": {"status": laneStatus, "seconds": seconds},
+    "fills": len(laid), "laid": laid[:shownFills], "walls": len(walls), "walled": walls[:shownFills], "triangles": sum(fill["triangles"] for fill in laid), "tooLarge": [{key: hole[key] for key in ("center", "area", "deepest")} for hole in holes if hole["area"] > largest],
+    "removed": len(removed), "shutInBefore": shut, "laneState": {"status": laneStatus, "seconds": seconds},
   }
 
 

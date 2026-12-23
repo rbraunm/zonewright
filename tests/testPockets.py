@@ -44,7 +44,7 @@ def testFillsCloseWhatPlayersCannotLeave(stageBlenderServer, tmp_path):
   assert again["laid"] == [] and len(again["tooLarge"]) == 2 and again["shutInBefore"]["small"] < laid["shutInBefore"]["small"] - 4000
   # Anew, the one there was is taken away and laid again, now in the rock the cliff near it has at
   # that height.
-  assert anew["removed"] == ["pocketRock1"] and len(anew["laid"]) == 1 and {face["material"] for face in rock["faces"]} == {"rock"}
+  assert (anew["removed"], anew["fills"], anew["laid"][0]["name"]) == (1, 1, "pocketRock1") and {face["material"] for face in rock["faces"]} == {"rock"}
 
 
 def testAGapUnderRockThatLeadsIntoATrapIsWalledOff(stageBlenderServer, tmp_path):
@@ -64,9 +64,9 @@ def testAGapUnderRockThatLeadsIntoATrapIsWalledOff(stageBlenderServer, tmp_path)
 
   closed, walked, listed, again, anew = stageBlenderServer.session(steps)
   # Round the shaft's rims, 120 by 50 where the plateau breaks off.
-  (wall,) = [one for one in closed["walls"] if abs(one["center"][0]) < 20]
+  (wall,) = [one for one in closed["walled"] if abs(one["center"][0]) < 20]
   assert closed["laid"] == [] and 280 < wall["length"] < 420 and abs(wall["center"][1] - 115) < 8
   assert walked["passingGroups"] == [] and all(group["problems"][0]["kind"] == "blocked" for group in walked["groups"].values())
   assert [(one["kind"], one["length"]) for one in listed["boundaries"] if one["name"] == wall["name"]] == [("gap", wall["length"])]
-  assert again["walls"] == [] and again["shutInBefore"]["small"] < closed["shutInBefore"]["small"] - 3000
-  assert wall["name"] in anew["removed"] and anew["walls"][0]["name"] == "pocketRockGap1"
+  assert again["walls"] == 0 and again["shutInBefore"]["small"] < closed["shutInBefore"]["small"] - 3000
+  assert anew["removed"] == closed["walls"] and anew["walled"][0]["name"] == "pocketRockGap1"
