@@ -33,7 +33,8 @@ bayKinds = {
   "gap": {"width": 24.0, "opening": None, "sill": 0.0, "recess": 0.0, "panel": None, "lit": False},
 }
 bayKeys = {"kind", "width", "opening", "sill", "recess", "panel", "lit", "out", "rise", "wall"}
-storeyDefaults = {"height": 28.0, "setBack": 22.0, "parapet": 4.0, "beams": False, "cornice": True}
+# A parapet the smallest body steps over (playerScale, 2.97): a player who drops onto a roof behind a taller one is shut in there.
+storeyDefaults = {"height": 28.0, "setBack": 22.0, "parapet": 2.9, "beams": False, "cornice": True}
 frontageDefaults = {
   "depth": 60.0, "foot": 16.0, "apron": 0.0, "steps": 0, "worldUnitsPerRepeat": 34.0,
   "light": {"color": [1.0, 0.6, 0.27], "radius": 52.0, "strength": 2.2},
