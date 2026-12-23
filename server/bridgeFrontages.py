@@ -314,8 +314,9 @@ def buildBay(front, bay, u0, u1, z0, top, base, storey):
   return lights
 
 
-def buildStorey(faces, leg, bays, marks, z0, base, storey, depth):
-  """One storey along one leg; returns the lights its openings hold, each a place and a size."""
+def buildStorey(faces, leg, bays, marks, z0, base, storey, depth, joined=(False, False)):
+  """One storey along one leg, joined to another leg at its start or its end; returns the lights its openings hold, each a place and a
+  size."""
   front, lights, parapet = Front(faces, leg), [], storey["parapet"]
   tops = [z0 + storey["height"] + bay["rise"] for bay in bays]
   for index, (bay, u0, u1, top) in enumerate(zip(bays, marks, marks[1:], tops)):
@@ -347,7 +348,9 @@ def buildStorey(faces, leg, bays, marks, z0, base, storey, depth):
         front.side(u, openTo, -depth, tops[neighbour], top, "wall", onRight)
         openTo = -depth
       if parapet > 0 and not stepped:
-        front.parapetReturn(u, d, min(openTo, d - parapetThickness), top, top + parapet, onRight)
+        # Where the line turns, the next leg's parapet goes on from here: this one ends in a post and does not run back over the roof.
+        corner = joined[0] and index == 0 and not onRight or joined[1] and index == len(bays) - 1 and onRight
+        front.parapetReturn(u, d, d - 2 * parapetThickness if corner else min(openTo, d - parapetThickness), top, top + parapet, onRight)
   galleries(front, bays, marks, z0, tops)
   return lights
 
@@ -592,8 +595,8 @@ def buildFrontage(name, given):
   for index, (storey, legs) in enumerate(zip(storeys, legsOf)):
     back += storey["setBack"]
     base, z0 = floor - (0.0 if index else definition["foot"]), floor + (floorLift if index else 0.0)
-    for leg, (bays, marks) in zip(legs, laid[index]):
-      lights += buildStorey(faces, leg, bays, marks, z0, base, storey, definition["depth"] - back)
+    for place, (leg, (bays, marks)) in enumerate(zip(legs, laid[index])):
+      lights += buildStorey(faces, leg, bays, marks, z0, base, storey, definition["depth"] - back, (place > 0, place < len(legs) - 1))
       if index == 0:
         buildApron(faces, leg, z0, definition)
     floors.append(z0)

@@ -146,3 +146,17 @@ def testCliffGoesBackRoundAFrontAndHangsOverIt(stageBlenderServer, tmp_path):
   foremost = lambda low, high: min((y for x, y, z in rock["vertices"] if abs(x) < 45 and low < z < high), default=float("inf"))
   # Behind the front the rock stands past the back of its deepest opening; over it, it hangs out in front of that.
   assert foremost(2, 32) > 10 + 21 > foremost(60, 100)
+
+
+def testParapetsStopWhereTheFrontTurns(stageBlenderServer, tmp_path):
+  court = front | {"name": "court", "path": [[-60, -60], [-60, 0], [60, 0], [60, -60]], "depth": 40, "storeys": [{"bays": ["wall"] * 6, "parapet": 4}]}
+
+  async def steps(session):
+    await frontScene(session, tmp_path)
+    await session.expectSuccess("buildFrontage", court)
+    return (await session.expectSuccess("runPython", {"code": "objectName = 'court'" + readFront}))["result"]
+
+  mesh = stageBlenderServer.session(steps)
+  # The caps of the parapets, over the roof at 28.5: along the three sides of the court, and none running back over the roofs behind.
+  caps = [face["center"] for face in mesh["faces"] if abs(face["center"][2] - 32.5) < 1e-3 and face["normal"][2] > 0.99]
+  assert caps and not [center for center in caps if center[1] > 4 or abs(center[0]) > 64 and center[1] > -55]
