@@ -148,6 +148,31 @@ def testCliffGoesBackRoundAFrontAndHangsOverIt(stageBlenderServer, tmp_path):
   assert foremost(2, 32) > 10 + 21 > foremost(60, 100)
 
 
+def testACliffWhoseLowestBedIsTallerThanTheFrontStillGoesBackRoundIt(stageBlenderServer, tmp_path):
+  tall = front | {"storeys": [{"bays": ["arch", "door", "arcade", "arcade", "window"], "height": 44, "parapet": 0}]}
+  # Where the cliff first meets lines going in over the front's middle, just under its top at 44.5.
+  meets = """
+import mathutils
+owner = bpy.data.objects["cliff"]
+result = []
+for x in range(-40, 41, 10):
+  hit = owner.ray_cast(mathutils.Vector((x, -60, 40)), mathutils.Vector((0, 1, 0)))
+  result.append(hit[1].y if hit[0] else None)
+"""
+
+  async def steps(session):
+    await frontScene(session, tmp_path)
+    await session.expectSuccess("buildCliff", cliff | {"shape": {"bed": {"height": [58, 62]}}})
+    before = (await session.expectSuccess("runPython", {"code": meets}))["result"]
+    await session.expectSuccess("buildFrontage", tall)
+    await session.expectSuccess("buildCliff", {"name": "cliff"})
+    return before, (await session.expectSuccess("runPython", {"code": meets}))["result"]
+
+  before, after = stageBlenderServer.session(steps)
+  # The front is 60 deep from its face at y = 0.
+  assert max(before) < 60 < min(after)
+
+
 def testParapetsStopWhereTheFrontTurns(stageBlenderServer, tmp_path):
   court = front | {"name": "court", "path": [[-60, -60], [-60, 0], [60, 0], [60, -60]], "depth": 40, "storeys": [{"bays": ["wall"] * 6, "parapet": 4}]}
 

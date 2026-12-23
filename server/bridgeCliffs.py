@@ -28,10 +28,16 @@ defaultShape = {
   "buttress": {"length": [110, 260], "out": 46},
   # Columns within them, [least, most] wide, standing `out` of the cracks between them; edge is the share of a side a column's corner takes.
   "column": {"width": [24, 66], "out": 20, "edge": 0.2},
+  # Blocks: the pieces a column has split into, [least, most] wide, each standing in or out up to `step` of it bed by bed, their joints and
+  # tops broken unevenly.
+  "block": {"width": [11, 26], "step": 6},
   # Beds: courses of rock [least, most] tall, a groove `groove` deep between them, each set in or out up to `step`.
   "bed": {"height": [38, 90], "groove": 6, "step": 7},
-  # The crest: a buttress's top stands up to `drop` under the face's top, its columns about it by a third of that.
-  "crest": {"drop": 42},
+  # The crest: a buttress's top stands up to `drop` under the face's top, its columns about it by a third of that; one column in ten or so
+  # is a pinnacle, standing up to `over` above the land behind.
+  "crest": {"drop": 42, "over": 46},
+  # Where the ground's wall leans back the beds step back with it in ledges, so the face stands no farther before it than this.
+  "ledge": 24.0,
   # How far the foot stands out past the top, and the apron of fallen rock over the lowest `apron` of the height.
   "batter": 0.05, "apron": 0.16, "apronOut": 16,
 }
@@ -40,8 +46,6 @@ lineStep = 6.0
 wallReach = 420.0
 # The face stands at least this far in front of the ground's wall, so the two never flicker through each other.
 wallGap = 2.5
-# Where the ground's wall leans back the beds step back with it, so the face never stands farther before it than this.
-deepestLedge = 60.0
 footSink = 6.0
 # Where the ground falls away before the wall, the foot is carried down to it, up to this far.
 footReach = 170.0
@@ -51,6 +55,9 @@ deepestFloor = 90.0
 levelCrest = 0.93
 # A column stands no higher than this over the ground behind the wall's rim, or it would show its hollow back.
 overRim = 16.0
+pinnacleShare = 0.1
+# A joint between two blocks is cut this deep, over this share of a block's width either side of it.
+jointDepth, jointShare = 3.0, 0.07
 crestTuck = 14.0
 endRun = 46.0
 # Rock goes back this far over the top of a front of buildings under it.
@@ -83,7 +90,7 @@ def requireShape(shape, base):
       merged[name] |= value
     else:
       merged[name] = value
-  for name, key in (("buttress", "length"), ("column", "width"), ("bed", "height")):
+  for name, key in (("buttress", "length"), ("column", "width"), ("block", "width"), ("bed", "height")):
     low, high = merged[name][key]
     if not 0 < low <= high:
       raise ValueError(f"shape {name} {key} is [least, most], both positive, got {merged[name][key]}")
@@ -282,21 +289,33 @@ def cuts(generator, total, sizes):
 
 
 def stations(generator, total, shape):
-  """The upright lines of the face, from one end to the other: each one's distance along, its column, and how far it stands out of the
-  crack beside it (0) to its column's face (1)."""
-  marks, column, face = [], [], []
+  """The upright lines of the face, from one end to the other: each one's distance along, its column, how far it stands out of the crack
+  beside it (0) to its column's face (1), and its block, -1 in a crack or a joint; and how many blocks there are."""
+  marks, column, face, block, count = [], [], [], [], 0
   edges = cuts(generator, total, shape["column"]["width"])
+
+  def mark(place, share, index, piece):
+    marks.append(place)
+    face.append(share)
+    column.append(index)
+    block.append(piece)
+
   for index, (start, end) in enumerate(zip(edges, edges[1:])):
     width = end - start
     near, far = (generator.uniform(0.6, 1.5) * shape["column"]["edge"] * width for _ in range(2))
-    middle = generator.uniform(0.35, 0.65)
-    marks += [start, start + near, start + near + middle * (width - near - far), end - far]
-    column += [index] * 4
-    face += [0.0, 1.0, generator.uniform(1.0, 1.35), generator.uniform(0.75, 1.0)]
-  marks.append(edges[-1])
-  column.append(len(edges) - 2)
-  face.append(0.0)
-  return numpy.array(marks), numpy.array(column), numpy.array(face)
+    mark(start, 0.0, index, -1)
+    joints = start + near + cuts(generator, width - near - far, shape["block"]["width"])
+    for place, (left, right) in enumerate(zip(joints, joints[1:])):
+      lip = jointShare * (right - left)
+      if place:
+        mark(left, 1.0, index, -1)
+      # A column's face bows out in its middle blocks.
+      share = generator.uniform(0.85, 1.35) if 0 < place < len(joints) - 2 else generator.uniform(0.75, 1.0)
+      mark(left + lip, share, index, count)
+      mark(right - lip, share * generator.uniform(0.94, 1.06), index, count)
+      count += 1
+  mark(edges[-1], 0.0, len(edges) - 2, -1)
+  return numpy.array(marks), numpy.array(column), numpy.array(face), numpy.array(block), count
 
 
 class LoopBacking:
@@ -338,7 +357,7 @@ class WallBacking:
   def __init__(self, definition, wall):
     self.points, normals, self.along = resampled(definition["path"], lineStep)
     bottom, top = definition["bottom"], definition["top"]
-    self.wall = wall
+    self.wall, self.ledge = wall, definition["shape"]["ledge"]
     self.side = {None: 0, "right": 1, "left": -1}[definition["side"]] or wallSide(wall, self.points, normals, bottom + 0.3 * (top - bottom))
     self.normals = normals * self.side
     self.heights = numpy.linspace(bottom + 4, top - 2, 9)
@@ -382,7 +401,7 @@ class WallBacking:
 
   def setBack(self, index, height):
     """How far back of the foot a bed whose foot is at height stands, for the wall's lean."""
-    return max(0.0, float(numpy.interp(height, self.heights, self.leans[index])) - deepestLedge)
+    return max(0.0, float(numpy.interp(height, self.heights, self.leans[index])) - self.ledge)
 
   def rimHeight(self, index):
     """The ground's height a little behind the wall's rim."""
@@ -409,7 +428,7 @@ def buildFace(definition, ground):
   backing = LoopBacking(definition) if loop else WallBacking(definition, wall)
   points, normals, along = backing.points, backing.normals, backing.along
   total = along[-1]
-  marks, columnOf, faceShare = stations(generator, total, shape)
+  marks, columnOf, faceShare, blockOf, blockCount = stations(generator, total, shape)
   columnCount = columnOf.max() + 1
   masses = cuts(generator, total, shape["buttress"]["length"])
   massOut = numpy.array([generator.uniform(0.0, 1.0) for _ in range(len(masses))]) * shape["buttress"]["out"]
@@ -422,6 +441,11 @@ def buildFace(definition, ground):
   beds = bottom + cuts(generator, top - bottom, shape["bed"]["height"])
   bedStep = {(column, bed): generator.uniform(-1, 1) * shape["bed"]["step"] for column in range(columnCount) for bed in range(len(beds) - 1)}
   bedShift = numpy.array([generator.uniform(-0.12, 0.12) for _ in range(columnCount)])
+  # Blocks: how far each stands in or out bed by bed, its beds' joints off its neighbours', and its top broken lower.
+  blockStep = numpy.array([[generator.uniform(-1, 1) * shape["block"]["step"] for _ in range(len(beds) - 1)] for _ in range(blockCount)])
+  blockShift = numpy.array([generator.uniform(-0.1, 0.1) for _ in range(blockCount)])
+  blockDrop = numpy.array([generator.uniform(0, 1) ** 2 for _ in range(blockCount)]) * shape["crest"]["drop"] / 3
+  pinnacle = {column: generator.uniform(0.5, 1.0) * shape["crest"]["over"] for column in range(1, columnCount - 1) if generator.random() < pinnacleShare}
 
   interpolate = lambda values: numpy.interp(marks, along, values)
   plan = numpy.stack([interpolate(points[:, 0]), interpolate(points[:, 1])], axis=1)
@@ -471,14 +495,27 @@ def buildFace(definition, ground):
   for index, mark in enumerate(marks):
     column = columnOf[index]
     setBacks = [backing.setBack(index, low) for low in beds[:-1]]
-    highest = bottom + (min(columnTop[column], columnRim[column] + overRim) - bottom) * columnTaper[column]
+    # Where a loop closes, its first line and its last stand between the same two blocks.
+    sides = (1, len(marks) - 2) if loop and index in (0, len(marks) - 1) else (index - 1, index + 1)
+    block, beside = blockOf[index], [blockOf[place] for place in sides if 0 <= place < len(marks) and blockOf[place] >= 0]
+    tall = min(columnTop[column], columnRim[column] + overRim)
+    if column in pinnacle and math.isfinite(columnRim[column]):
+      tall = max(tall, min(columnRim[column], top) + pinnacle[column])
+    highest = bottom + (tall - bottom) * columnTaper[column]
+    # A joint follows the blocks beside it.
+    shift = bedShift[column] + (blockShift[block] if block >= 0 else numpy.mean([blockShift[one] for one in beside]) if beside else 0.0)
+    broken = blockDrop[block] if block >= 0 else max((blockDrop[one] for one in beside), default=0.0)
     for row, (bed, height, proud) in enumerate(rows):
-      z = height + bedShift[column] * (beds[bed + 1] - beds[bed]) * (0 if row == 0 or bed == len(beds) - 2 else 1)
+      z = height + shift * (beds[bed + 1] - beds[bed]) * (0 if row == 0 or bed == len(beds) - 2 else 1)
+      if row:
+        z = max(z, grid[index, row - 1, 2] + 0.1)
       share = numpy.clip((z - bottom) / span, 0, 1)
       out = numpy.interp(mark, massMiddle, massOut[:-1])
       # A buttress thins upward, so its top is a shoulder and not a slab.
       out *= 1 - 0.45 * share
       out += faceShare[index] * (shape["column"]["out"] + columnOut[column] + bedStep[column, bed]) - (1 - proud) * shape["bed"]["groove"] * (0.4 + 0.6 * faceShare[index])
+      if faceShare[index] > 0:
+        out += blockStep[block, bed] if block >= 0 else min((blockStep[one, bed] for one in beside), default=0.0) - jointDepth
       out += shape["batter"] * (top - z)
       if share < shape["apron"]:
         out += shape["apronOut"] * (1 - share / shape["apron"]) ** 1.6 * (0.5 + 0.5 * faceShare[index])
@@ -488,7 +525,7 @@ def buildFace(definition, ground):
         held.add(index)
       run = stand[index] + setBacks[bed] - out
       # A column's shoulders round off under its top, so the crest breaks as rock does and not as a battlement.
-      crest = highest - (1 - min(faceShare[index], 1.0)) * 0.35 * shape["column"]["out"] - shoulder[index]
+      crest = highest - broken - (1 - min(faceShare[index], 1.0)) * 0.35 * shape["column"]["out"] - shoulder[index]
       if row and grid[index, row - 1, 2] >= crest:
         grid[index, row] = grid[index, row - 1]
         continue
@@ -572,7 +609,7 @@ def cliffDefinition(name, existing, given):
   if "path" in given:
     # Another line has its wall on a side of its own.
     stored.pop("side", None)
-  shape = requireShape(given.get("shape"), stored.get("shape") or defaultShape)
+  shape = requireShape(given.get("shape"), requireShape(stored.get("shape"), defaultShape))
   spec = cliffDefaults | stored | given
   missing = sorted({"path", "bottom", "top", "material"} - set(spec))
   if missing:
@@ -610,6 +647,9 @@ def makeRoom(grid, fronts, plan, normal, stand):
     beside = next((neighbour for neighbour in (index - 1, index + 1) if 0 <= neighbour < len(over) and over[neighbour] is None), index)
     back = plan[beside] + normal[beside] * (stand[beside] + frontReach)
     rows = [row for row in range(grid.shape[1] - 1) if low <= grid[index, row, 2] < high]
+    if rows == [0]:
+      # The lowest bed is taller than the front: its upper edge comes down to the front's top, or the face would slant out across it.
+      rows = [0, 1]
     for row in rows:
       grid[index, row, :2] = back
     if rows:
@@ -654,6 +694,12 @@ def buildCliff(name, given):
       level = crestMaterial is not None and across[2] > levelCrest * numpy.linalg.norm(across)
       indices.append(slots[crestMaterial if level else [slot for start, slot in chosen if start <= height][-1]])
     else:
+      a, b, c = vertices[list(face)]
+      across = numpy.cross(b - a, c - a)
+      if crestMaterial is not None and across[2] > levelCrest * numpy.linalg.norm(across):
+        # The top of a ledge.
+        indices.append(slots[crestMaterial])
+        continue
       middle = (beds[bed] + beds[bed + 1]) / 2
       indices.append(slots[[slot for height, slot in chosen if height <= middle][-1]])
   mesh.polygons.foreach_set("material_index", indices)

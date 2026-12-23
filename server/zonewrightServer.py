@@ -2494,7 +2494,8 @@ async def buildCliff(
   worldUnitsPerRepeat: float | None = None, shape: dict | None = None, seed: int | None = None,
 ):
   """Build a cliff of real rock against the ground's wall, along a line drawn in the open at the wall's foot: buttresses, columns with
-  cracks between them, level beds with grooves, a broken crest, an apron at the foot, every plane a flat face that takes its own light.
+  cracks between them split into blocks that stand in and out bed by bed, beds with grooves, ledges where the wall behind leans back, a
+  notched crest with a pinnacle here and there, an apron at the foot, every plane a flat face that takes its own light.
   Ground pushed up from a grid cannot be any of that at any texture. The face stands sheer from the foot from `bottom` to `top` (one
   tier of the wall; build each tier its own), and its top runs back into the ground as a ledge. path is that line, [[x, y], ...], or
   {"outline": [[x, y], ...]}, a butte or a spire standing free, rock all round and its crest across the top (a skyline is made of them), or
@@ -2504,7 +2505,8 @@ async def buildCliff(
   the line it stands nearest (side "left" or "right" of the line as drawn decides it). bands [{"from": height, "material": name}, ...]
   changes the rock by bed, so strata run level the length of a canyon when its cliffs share their heights; crestMaterial covers the top.
   shape changes the form, any of {"buttress": {"length": [least, most], "out"}, "column": {"width": [least, most], "out", "edge"},
-  "bed": {"height": [least, most], "groove", "step"}, "crest": {"drop"}, "batter", "apron", "apronOut"}, in world units (batter and
+  "block": {"width": [least, most], "step"}, "bed": {"height": [least, most], "groove", "step"}, "crest": {"drop", "over"}, "ledge" (how
+  far the face may stand before a wall that leans back: small steps it often), "batter", "apron", "apronOut"}, in world units (batter and
   apron are shares); the seed only draws the sizes. Vary the shape between cliffs as the land does: one shape everywhere is wallpaper
   again. A new cliff needs its path, bottom, top and material (ground is "ground", a texture repeat 90 units, unless given). Named again,
   it is built again from what it was built from, with what is given changed: by its name alone after the ground moved. It is terrain: players collide with it and it exports as ground.

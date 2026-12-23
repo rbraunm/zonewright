@@ -14,7 +14,7 @@ readMesh = """
 owner = bpy.data.objects[objectName]
 result = {
   "vertices": [list(owner.matrix_world @ vertex.co) for vertex in owner.data.vertices],
-  "faces": [{"normal": list(face.normal), "center": list(owner.matrix_world @ face.center), "material": owner.material_slots[face.material_index].material.name} for face in owner.data.polygons],
+  "faces": [{"normal": list(face.normal), "area": face.area, "center": list(owner.matrix_world @ face.center), "material": owner.material_slots[face.material_index].material.name} for face in owner.data.polygons],
   "collections": [collection.name for collection in owner.users_collection],
 }
 """
@@ -49,9 +49,11 @@ def testCliffStandsAgainstTheWallItTraces(stageBlenderServer, tmp_path):
 
   built, mesh, again, bare, kept, wrongShape, noWall, taken = stageBlenderServer.session(steps)
   assert mesh["collections"] == ["terrain"] and built["rebuilt"] is False and built["triangles"] == len(mesh["faces"])
-  # The wall rises toward +y, so the face stands before it at lower y and looks to -y, steeply: its area turned the other way is little.
+  # The wall rises toward +y, so the face stands before it at lower y and looks to -y; what looks sideways out of a crack or down a
+  # pinnacle's flank is not turned into the rock.
   front = [face for face in mesh["faces"] if abs(face["normal"][2]) < 0.5]
-  assert sum(face["normal"][1] < 0 for face in front) > 0.9 * len(front)
+  inward = sum(face["area"] for face in front if face["normal"][1] > 0.5)
+  assert inward < 0.02 * sum(face["area"] for face in front), inward / sum(face["area"] for face in front)
   middle = [vertex for vertex in mesh["vertices"] if abs(vertex[0]) < 200]
   assert max(z for _, _, z in middle) <= 120 and min(z for _, _, z in middle) < 0
   assert min(y for _, y, _ in middle) < 20
