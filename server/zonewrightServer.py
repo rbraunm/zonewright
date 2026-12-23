@@ -57,6 +57,7 @@ import machineProfile
 import planDrawing
 import playerReach
 import playerScale
+import pocketFills
 import previewFrame
 import recastHelper
 import resultReports
@@ -2593,7 +2594,7 @@ async def buildFrontage(
   """Build a front of buildings against rock (a cliff village, a hall carved in a wall, a market arcade), its openings lit, along the line
   path [[x, y], ...] of its ground storey's face, its floor at height `floor`, facing "left" or "right" of the line as drawn. storeys,
   from the ground up, are each {"bays": [...]} with any of {"height": 28, "setBack": 22 (behind the storey below, whose roof it leaves
-  as a terrace), "parapet": 2.9 (taller shuts small players in on the roof), "beams": false (a row of beam ends), "cornice": true}. bays, along the line, are kinds or {"kind", ...}
+  as a terrace), "parapet": 2.6 (taller shuts small players in on the roof), "beams": false (a row of beam ends), "cornice": true}. bays, along the line, are kinds or {"kind", ...}
   changing any of "width", "opening" [width, height], "sill", "recess", "panel" (door, window or null), "lit", "out" (how far the bay
   stands forward), "rise" (how far over its storey), "wall" (a wall material of its own, so a row reads as houses): arch (a deep lit niche), arcade (neighbours share a covered walk; panel puts a door
   or window on its back wall), door, window, twin (two windows), grand (a hall's mouth, 38 by 44), stairs (a flight back into the mass up
@@ -2634,26 +2635,10 @@ async def buildLedges(
 
 
 @guardedTool()
-async def fillPocket(
-  context: Context, name: str, inside: list[float] | None = None, lips: list[list[float]] | None = None, material: str | None = None,
-  crestMaterial: str | None = None, farthest: float | None = None, worldUnitsPerRepeat: float | None = None, seed: int | None = None,
-):
-  """Fill a hole that standing rock leaves, where players drop in and are shut in (mapReach's traps): the slot between a cliff's crest
-  and the wall behind it, a crack where two cliffs meet, a shaft behind a scarp. inside is a place [x, y] in the hole; lips [[x, y, z],
-  ...] are places on its edge where players should walk off again: a lid of rock lies half a unit under them from wall to wall, level
-  through one, sloped through more, rough by less than the smallest step. The hole is felt out at that height among the terrain and may
-  run up to `farthest` (160) from inside; one open to a side at that height is refused, naming where it runs out. material and
-  crestMaterial as the rock round it. A lid over a plot is refused. deepest is how far it was down. Named again, it is laid again, as it
-  must be after the rock round it is built again; bakeShade after."""
-  given = {"inside": inside, "lips": lips, "material": material, "crestMaterial": crestMaterial, "farthest": farthest, "worldUnitsPerRepeat": worldUnitsPerRepeat, "seed": seed}
-  return await callBridge(context, "fillPocket", {"name": name, "given": {key: value for key, value in given.items() if value is not None}})
-
-
-@guardedTool()
 async def getRockAndPlanting(context: Context):
-  """The cliffs (buildCliff), ledges (buildLedges), filled holes (fillPocket), fronts of buildings (buildFrontage) and plantings (plantRegions) of the open file, each with everything it
+  """The cliffs (buildCliff), ledges (buildLedges), fronts of buildings (buildFrontage) and plantings (plantRegions) of the open file, each with everything it
   was built from, to change and build again under its name."""
-  return (await callBridge(context, "getCliffs", {})) | (await callBridge(context, "getLedges", {})) | (await callBridge(context, "getPockets", {})) | (await callBridge(context, "getFrontages", {})) | (await callBridge(context, "getPlantings", {}))
+  return (await callBridge(context, "getCliffs", {})) | (await callBridge(context, "getLedges", {})) | (await callBridge(context, "getFrontages", {})) | (await callBridge(context, "getPlantings", {}))
 
 
 @guardedTool()
@@ -4721,6 +4706,32 @@ async def lanePlanRender(context, center, width, lanePlan, layers, sky, spotHeig
   frame = planDrawing.PlanFrame(center, width, drawn["size"])
   await anyio.to_thread.run_sync(laneDrawing.legendUnder, planPath, lanePlan.legend(frame, laneDrawing.planLayerLegend(overlays, frame)))
   return planPath, base, drawn
+
+
+@guardedTool()
+async def fillPockets(
+  context: Context, name: str = "pocketRock", least: float = 250.0, largest: float = 20000.0, material: str | None = None, crestMaterial: str | None = None,
+  worldUnitsPerRepeat: float = 60.0, anew: bool = False, seed: int = 0,
+):
+  """Close the holes that standing rock leaves, where players drop in and are shut in: the slot between a cliff's crest and the wall behind
+  it, a crack where two cliffs meet, a shaft behind a scarp. The lanes are mapped (as mapReach maps them), and over every trap of at
+  least `least` in area whose floor shows from the sky a surface of rock is hung between the hole's rims, lower than none of them, so
+  whoever lands on it walks off; in the material of the cliff nearest it, or the one given. A hole larger than `largest` is a place, not
+  a crack: it is left and listed under tooLarge, to be given a way out. The rest that shuts players in lies under rock they get under
+  some other way: mapReach shows it. Look at the fills (each its own terrain mesh, name1 on), and run it again to see that nothing new
+  is found; anew takes all earlier fills away first, as after building cliffs again. bakeShade after."""
+  removed = (await callBridge(context, "clearPocketFills", {}))["removed"] if anew else []
+  lanes, _, laneStatus, seconds = await sceneLaneOnly(context)
+  holes = await anyio.to_thread.run_sync(pocketFills.openHoles, lanes, least)
+  shut = {group: round(float(((lane.read("state") & playerReach.trapState) != 0).sum()) * lane.cellSize ** 2) for group, lane in lanes.items()}
+  chosen = [hole for hole in holes if hole["area"] <= largest]
+  laid = (await callBridge(context, "buildPocketFills", {
+    "name": name, "fills": chosen, "material": material, "crestMaterial": crestMaterial, "worldUnitsPerRepeat": worldUnitsPerRepeat, "seed": seed,
+  }))["laid"] if chosen else []
+  return {
+    "laid": laid, "triangles": sum(fill["triangles"] for fill in laid), "tooLarge": [{key: hole[key] for key in ("center", "area", "deepest")} for hole in holes if hole["area"] > largest],
+    "removed": removed, "shutInBefore": shut, "laneState": {"status": laneStatus, "seconds": seconds},
+  }
 
 
 @guardedTool()
