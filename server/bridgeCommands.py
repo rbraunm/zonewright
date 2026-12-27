@@ -4,6 +4,7 @@ import io
 import json
 import math
 import os
+import re
 
 import bpy
 
@@ -60,6 +61,8 @@ zonePropertyKeys = (
 # The client raises a lower minimum clip to this (eqgame 0x4c9ee6).
 clientMinimumClip = 50.0
 fileImageSources = ("FILE", "SEQUENCE", "TILED")
+# The tooling root as every machine places it (toolingStatus.resolveToolingRoot), in an image's stored path.
+toolingRootInPath = re.compile(r"^.*\\AppData\\Local\\zonewright\\", re.IGNORECASE)
 
 
 def runPython(code):
@@ -94,6 +97,38 @@ def openFile(path, discardUnsavedChanges):
   state.unsavedChanges = False
   state.resetNamespace()
   return getStatus()
+
+
+def imageFile(image):
+  return os.path.normpath(bpy.path.abspath(image.filepath, library=image.library))
+
+
+def relinkToolingImages(toolingRoot):
+  """Point every image kept under a tooling root, whichever machine's the file was saved on, at the same file under this one."""
+  relinked = []
+  for image in bpy.data.images:
+    if image.source not in fileImageSources or image.packed_file is not None:
+      continue
+    stored = imageFile(image)
+    root = toolingRootInPath.match(stored)
+    if root is None:
+      continue
+    path = os.path.join(toolingRoot, stored[root.end():])
+    if os.path.normcase(path) == os.path.normcase(stored):
+      continue
+    image.filepath = path
+    image.reload()
+    relinked.append(image.name)
+    # A linked image's path is saved in its own library, so moving it leaves this file as it was.
+    if image.library is None:
+      state.unsavedChanges = True
+  return {"relinked": sorted(relinked)}
+
+
+def missingImages():
+  return {"missing": sorted(({"image": image.name, "file": imageFile(image)} for image in bpy.data.images
+    if image.users > 0 and image.source in fileImageSources and image.packed_file is None and not os.path.isfile(imageFile(image))),
+    key=lambda entry: entry["image"])}
 
 
 def externalFileProblems(targetPath):
@@ -395,6 +430,8 @@ commands = {
   "runPython": (runPython, False),
   "newFile": (newFile, False),
   "openFile": (openFile, False),
+  "relinkToolingImages": (relinkToolingImages, False),
+  "missingImages": (missingImages, False),
   "saveFile": (saveFile, False),
   "getStatus": (getStatus, False),
   "getSceneSummary": (getSceneSummary, False),

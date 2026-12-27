@@ -933,10 +933,13 @@ async def newFile(context: Context, discardUnsavedChanges: bool = False):
 
 
 async def openWorkFile(context, path, discardUnsavedChanges):
-  """Open a .blend and draw its water's environments: each water material's lookup image, which is not part of the work file, made
-  again under this machine's tooling root from the material's cube map where it is missing, and the material pointed at it. Water whose
-  cube map file is missing mirrors nothing and is listed (environmentMapsMissing)."""
+  """Open a .blend with its images found on this machine: those kept under a tooling root, which a file saved on another machine looks
+  for there, pointed at this machine's (imagesRelinked), and every image whose file is missing listed (imagesMissing). Then draw its
+  water's environments: each water material's lookup image, which is not part of the work file, made again under this machine's tooling
+  root from the material's cube map where it is missing, and the material pointed at it. Water whose cube map file is missing mirrors
+  nothing and is listed (environmentMapsMissing)."""
   opened = await callBridge(context, "openFile", {"path": path, "discardUnsavedChanges": discardUnsavedChanges})
+  relinked = (await callBridge(context, "relinkToolingImages", {"toolingRoot": str(toolingRoot)}))["relinked"]
   lookups, missing = {}, []
   for entry in (await callBridge(context, "environmentLookups", {}))["lookups"]:
     if not os.path.isfile(entry["cubeMap"]):
@@ -948,13 +951,17 @@ async def openWorkFile(context, path, discardUnsavedChanges):
       lookups[entry["material"]] = expected
   if lookups:
     await callBridge(context, "restoreEnvironmentLookups", {"lookups": lookups})
-    opened = (await callBridge(context, "getStatus", {})) | {"environmentLookupsMade": sorted(lookups)}
-  return opened | ({"environmentMapsMissing": missing} if missing else {})
+  imagesMissing = (await callBridge(context, "missingImages", {}))["missing"]
+  opened |= await callBridge(context, "getStatus", {})
+  return (opened | ({"imagesRelinked": len(relinked)} if relinked else {}) | ({"imagesMissing": imagesMissing} if imagesMissing else {})
+    | ({"environmentLookupsMade": sorted(lookups)} if lookups else {}) | ({"environmentMapsMissing": missing} if missing else {}))
 
 
 @guardedTool()
 async def openFile(context: Context, path: str, discardUnsavedChanges: bool = False):
-  """Open a .blend by absolute path. Refuses when the open file has unsaved changes unless they are explicitly discarded. A water
+  """Open a .blend by absolute path. Refuses when the open file has unsaved changes unless they are explicitly discarded. Images kept
+  under the tooling root are found under this machine's, wherever the file was saved (imagesRelinked counts those moved; save to keep
+  their new paths), and images whose file is missing, which draw pink, are listed (imagesMissing). A water
   material's environment lookup, kept under the tooling root rather than in the work file, is made again from its cube map when missing
   (environmentLookupsMade); a cube map whose file is missing is listed (environmentMapsMissing), and that water mirrors nothing."""
   return await openWorkFile(context, path, discardUnsavedChanges)

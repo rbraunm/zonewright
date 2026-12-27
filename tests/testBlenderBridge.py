@@ -1,4 +1,5 @@
 import math
+import shutil
 import sys
 from pathlib import Path
 
@@ -112,6 +113,49 @@ def testUnsavedChangesBlockNewFileUntilDiscarded(stageBlenderServer):
   assert "Refusing to start a new file: the open file has unsaved changes" in refusal
   assert discarded == {"filePath": None, "unsavedChanges": False, "scene": "Scene"}
   assert summary["objectCount"] == 0
+
+
+def testOpeningAFileFromAnotherMachineFindsItsImagesUnderThisToolingRoot(stageBlenderServer, tmp_path):
+  otherRoot = tmp_path / "otherMachine" / "AppData" / "Local" / "zonewright" / "models" / "built" / "lamp@0123456789ab"
+  ownRoot = stageBlenderServer.toolingRoot / "models" / "built" / "lamp@0123456789ab"
+  otherRoot.mkdir(parents=True)
+  blendPath = tmp_path / "otherMachine" / "git" / "zone.blend"
+  blendPath.parent.mkdir()
+  imageCode = "\n".join(f"""
+image = bpy.data.images.new('{name}', 4, 4)
+image.filepath_raw = r'{otherRoot / name}.png'
+image.file_format = 'PNG'
+image.save()
+image.source = 'FILE'
+node = bpy.data.materials['grass'].node_tree.nodes.new('ShaderNodeTexImage')
+node.image = image
+""" for name in ("ash", "wick"))
+  pathsCode = "result = {i.name: bpy.path.abspath(i.filepath) for i in bpy.data.images if i.name in ('ash', 'wick')}"
+
+  async def steps(session):
+    await buildGroundScene(session)
+    await session.expectSuccess("runPython", {"code": imageCode})
+    await session.expectSuccess("saveFile", {"path": str(blendPath)})
+    await session.expectSuccess("newFile")
+    ownRoot.mkdir(parents=True)
+    (otherRoot / "ash.png").replace(ownRoot / "ash.png")
+    (otherRoot / "wick.png").unlink()
+    opened = await session.expectSuccess("openFile", {"path": str(blendPath)})
+    paths = await session.expectSuccess("runPython", {"code": pathsCode})
+    (ownRoot / "wick.png").write_bytes((ownRoot / "ash.png").read_bytes())
+    await session.expectSuccess("saveFile")
+    reopened = await session.expectSuccess("openFile", {"path": str(blendPath)})
+    return opened, paths["result"], reopened
+
+  try:
+    opened, paths, reopened = stageBlenderServer.session(steps)
+  finally:
+    shutil.rmtree(ownRoot, ignore_errors=True)
+  assert opened["imagesRelinked"] == 2
+  assert opened["unsavedChanges"] is True
+  assert opened["imagesMissing"] == [{"image": "wick", "file": str(ownRoot / "wick.png")}]
+  assert paths == {"ash": str(ownRoot / "ash.png"), "wick": str(ownRoot / "wick.png")}
+  assert reopened == {"filePath": str(blendPath), "unsavedChanges": False, "scene": "Scene"}
 
 
 def testSaveStoresTexturesAsRelativePathsAndReopens(stageBlenderServer, tmp_path):
